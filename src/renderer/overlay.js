@@ -385,7 +385,7 @@
 
   // -- chat --
 
-  const turnEls = new Map(); // turn id -> { body }
+  const turnEls = new Map(); // turn id -> { node, body }
   let chatScroll = null;
   let captionEl = null;
 
@@ -435,7 +435,17 @@
       return [h('div', { class: 'status' }, h('span', { class: 'pulse' }), turn.status || 'Thinking…')];
     }
     const body = h('div', { class: 'md', html: markdown(turn.text) });
-    return [body, turn.done ? h('div', { class: 'a-tools' }, copyBtn(() => turn.text)) : null];
+    const cut = turn.done && turn.cut ? h('div', { class: 'again' },
+      h('span', { class: 'why' }, 'This answer reached the length limit and stops here.'),
+      turn === S.chat[S.chat.length - 1] ? linkBtn('Continue', 'spark', continueAnswer) : null) : null;
+    return [body, cut, turn.done ? h('div', { class: 'a-tools' }, copyBtn(() => turn.text)) : null];
+  }
+
+  // Asks for the rest of an answer that was cut. The screen has nothing to add.
+  function continueAnswer() {
+    S.view = 'chat';
+    api.invoke('ask', { text: 'Continue exactly where you stopped.', useScreen: false });
+    render();
   }
 
   function turnEl(turn) {
@@ -456,8 +466,26 @@
       },
     }, h('span', { html: icon('screen', 12) }), 'Screenshot sent') : null;
     const body = h('div', {}, turnBody(turn));
-    turnEls.set(turn.id, { body });
-    return h('div', { class: 'turn' }, h('div', { class: 'q' }, question, shotBtn, shotSlot), body);
+    const node = h('div', { class: 'turn' }, h('div', { class: 'q' }, question, shotBtn, shotSlot), body);
+    turnEls.set(turn.id, { node, body });
+    return node;
+  }
+
+  // Where the chat rests when Koode places it: at its end, as long as that
+  // still shows the newest answer from its first line. An answer taller than
+  // the panel rests at its own start instead, to be read from the top and
+  // scrolled down. Once the reader has scrolled, the place is theirs.
+  let chatRest = -1; // where Koode last put the chat; -1 until it has
+
+  function restChat() {
+    if (!chatScroll) return;
+    const end = chatScroll.scrollHeight - chatScroll.clientHeight;
+    const last = S.chat.length ? turnEls.get(S.chat[S.chat.length - 1].id) : null;
+    const start = last
+      ? last.node.getBoundingClientRect().top - chatScroll.getBoundingClientRect().top + chatScroll.scrollTop - 10
+      : end;
+    chatScroll.scrollTop = Math.max(0, Math.min(end, start));
+    chatRest = chatScroll.scrollTop;
   }
 
   function renderChat() {
@@ -484,15 +512,16 @@
         inCall() ? h('span', { class: 'hint' }, caps('assist'), 'Assist') : null,
         h('button', { class: 'linkbtn', type: 'button', onclick: newChat }, 'New chat', caps('newChat'))),
       h('div', { class: 'group' }, h('span', { class: 'hint' }, 'Esc', ' to close'))));
-    requestAnimationFrame(() => { chatScroll.scrollTop = chatScroll.scrollHeight; });
+    chatRest = -1;
+    requestAnimationFrame(restChat);
   }
 
   function updateTurn(turn) {
     const els = turnEls.get(turn.id);
     if (!els || S.view !== 'chat') return;
-    const stick = chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight < 60;
+    const follow = chatRest < 0 || Math.abs(chatScroll.scrollTop - chatRest) < 4;
     els.body.replaceChildren(...turnBody(turn).filter(Boolean));
-    if (stick) chatScroll.scrollTop = chatScroll.scrollHeight;
+    if (follow) restChat();
   }
 
   // -- transcript --
@@ -935,7 +964,10 @@
         if (!turn) break;
         turn.done = true;
         if (event.type === 'turn:error') turn.error = event.message;
-        else turn.text = event.text;
+        else {
+          turn.text = event.text;
+          turn.cut = Boolean(event.cut);
+        }
         updateTurn(turn);
         renderBar();
         break;

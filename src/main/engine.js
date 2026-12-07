@@ -35,6 +35,12 @@ const IDLE_STOP_MS = 10 * 60 * 1000;
 // Room for the notes. Malayalam takes several tokens a word, so the notes of a
 // long call need far more than the same notes in English would.
 const SUMMARY_MAX_TOKENS = 6000;
+// The most an answer may run to. The model's own thinking is counted in it, and
+// an answer can be a whole script written out, so it is set far above any
+// normal answer: the model stops by itself when it is done, and only what it
+// writes is paid for. At 1200 a long script came out half, with a third of the
+// room gone on thinking.
+const ANSWER_MAX_TOKENS = 64000;
 
 class Engine extends EventEmitter {
   // log(event, data): optional sink for technical events (never what was said or asked).
@@ -181,7 +187,7 @@ class Engine extends EventEmitter {
         model: settings.model,
         system,
         messages,
-        maxTokens: 1200,
+        maxTokens: ANSWER_MAX_TOKENS,
         signal: abort.signal,
         onText: (_delta, full) => {
           turn.text = full;
@@ -190,8 +196,10 @@ class Engine extends EventEmitter {
       });
       turn.text = result.text;
       turn.done = true;
-      this.log('ask:done', { stopReason: result.stopReason || null, usage: result.usage || null });
-      this.send({ type: 'turn:done', id: turn.id, text: turn.text });
+      // Stopped by the limit, not by the model: the page says so and offers to go on.
+      if (result.stopReason === 'max_tokens') turn.cut = true;
+      this.log('ask:done', { stopReason: result.stopReason || null, cut: Boolean(turn.cut), usage: result.usage || null });
+      this.send({ type: 'turn:done', id: turn.id, text: turn.text, cut: Boolean(turn.cut) });
     } catch (error) {
       turn.done = true;
       if (error && error.name === 'AbortError') {
@@ -205,7 +213,7 @@ class Engine extends EventEmitter {
       if (this.pending && this.pending.id === turn.id) this.pending = null;
     }
     if (this.session && turn.text) {
-      this.session.record.chat.push({ question: turn.question, kind: turn.kind, text: turn.text, at: turn.at });
+      this.session.record.chat.push({ question: turn.question, kind: turn.kind, text: turn.text, at: turn.at, ...(turn.cut ? { cut: true } : {}) });
       this._saveSoon();
     }
     return turn.id;
@@ -582,4 +590,4 @@ class Engine extends EventEmitter {
   }
 }
 
-module.exports = { Engine, looksLikeEcho, SUMMARY_MAX_TOKENS };
+module.exports = { Engine, looksLikeEcho, SUMMARY_MAX_TOKENS, ANSWER_MAX_TOKENS };

@@ -84,6 +84,8 @@ test('buildMessages: roles alternate, assist text differs in and out of a call',
 test('buildSystem adds mode and files as a cached block and follows the language setting', () => {
   const plain = ctx.buildSystem({ settings: { outputLanguage: 'English' } });
   assert.equal(plain.length, 1);
+  assert.ok(/short enough to read at a glance/.test(plain[0].text), 'answers are short by default');
+  assert.ok(/in full, write out all of it/.test(plain[0].text), 'but a script asked for in full is written in full');
   const rich = ctx.buildSystem({
     settings: { outputLanguage: 'Malayalam', userName: 'Nikhil' },
     mode: { name: 'Board "calls"', context: 'Follow the script.' },

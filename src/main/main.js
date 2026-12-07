@@ -191,9 +191,12 @@ function settleBar({ save = true } = {}) {
     layoutOverlay();
     return;
   }
+  // Logged when the panels change sides or the bar is let go, not at every
+  // step of a drag: that filled the log and pushed older events out of it.
+  const note = next.up !== place.up || save;
   const apply = () => {
     place = next;
-    diag('overlay:place', { up: place.up, room: place.room });
+    if (note) diag('overlay:place', { up: place.up, room: place.room });
     broadcastState();
     layoutOverlay();
   };

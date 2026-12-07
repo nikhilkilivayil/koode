@@ -210,3 +210,48 @@ kbd {
   border-top: 1px solid var(--line);
   margin: 12px 0;
 }
+
+/* A table in an answer: the questions and answers or the facts of a script. */
+.md .tbl {
+  margin: 6px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-x: auto;
+}
+
+.md table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+/* Words in a cell stay whole: a column is at least as wide as its longest
+   word, and only something longer than the whole table is broken. */
+.md th,
+.md td {
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-top: 1px solid var(--line);
+  overflow-wrap: break-word;
+}
+
+.md thead > tr > th,
+.md tbody:first-child > tr:first-child > td {
+  border-top: 0;
+}
+
+.md th + th,
+.md td + td {
+  border-left: 1px solid var(--line);
+}
+
+.md th {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.05);
+}

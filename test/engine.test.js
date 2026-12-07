@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { Store } = require('../src/main/store');
-const { Engine, looksLikeEcho, SUMMARY_MAX_TOKENS } = require('../src/main/engine');
+const { Engine, looksLikeEcho, SUMMARY_MAX_TOKENS, ANSWER_MAX_TOKENS } = require('../src/main/engine');
 
 function setup({ keys = { anthropic: 'a', elevenlabs: 'e' }, reply = 'Answer.' } = {}) {
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'koode-engine-')));
@@ -41,6 +41,21 @@ function setup({ keys = { anthropic: 'a', elevenlabs: 'e' }, reply = 'Answer.' }
   engine.on('event', (e) => events.push(e));
   return { store, engine, calls, streams, events, advance: (ms) => { clock += ms; } };
 }
+
+test('an answer has room for a whole script, and one the limit still cuts is marked', async () => {
+  const { engine, calls, events } = setup({ reply: { text: 'Half a script', stopReason: 'max_tokens' } });
+  await engine.ask({ text: 'Show me the full script', useScreen: false });
+  assert.equal(calls[0].maxTokens, ANSWER_MAX_TOKENS);
+  assert.ok(ANSWER_MAX_TOKENS >= 32000, 'the limit holds the thinking as well as the answer');
+  assert.equal(events.at(-1).type, 'turn:done');
+  assert.equal(events.at(-1).cut, true);
+  assert.equal(engine.getState().chat[0].cut, true);
+
+  const whole = setup({ reply: { text: 'All of it', stopReason: 'end_turn' } });
+  await whole.engine.ask({ text: 'Show me the full script', useScreen: false });
+  assert.equal(whole.events.at(-1).cut, false);
+  assert.ok(!whole.engine.getState().chat[0].cut);
+});
 
 test('ask sends the screenshot, the mode and its files, and streams the answer', async () => {
   const { store, engine, calls, events } = setup({ reply: 'Use the red button.' });

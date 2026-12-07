@@ -176,6 +176,7 @@ function buildSystem({ settings = {}, mode = null, reference = '', inSession = f
     '',
     'How to answer:',
     '- Lead with the answer, or with the exact words to say. Keep it short enough to read at a glance: a few lines or bullets, no preamble and no closing remarks.',
+    '- The one exception to short: when the user asks to see a script, a file or any other text in full, write out all of it, in its own order and wording, leaving nothing out and summarising nothing. Length does not matter then.',
     '- You are talking to the user, not to the other person on the call. Put words meant to be spoken aloud in a quote block (lines starting with ">").',
     '- Stay grounded in the transcript, the screenshot, the mode instructions and the reference files. When they do not hold the answer, say so in one line. Never invent names, numbers, prices or promises.',
     '- The transcript is automatic speech recognition of speech that may mix Malayalam and English. Expect small errors and read for meaning. "Me" is the user, "Them" is the other side, "Call" is audio where the speaker is not known.',

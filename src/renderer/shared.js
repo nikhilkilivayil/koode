@@ -88,8 +88,30 @@
     return out.replace(/\u0000(\d+)\u0000/g, (_m, i) => `<code>${codes[Number(i)]}</code>`);
   }
 
-  // Markdown to HTML for model answers: headings, lists, quotes, code, emphasis.
-  // Everything is escaped first; no raw HTML passes through.
+  // Tables. A line belongs to one when it begins with a bar and has another:
+  // "| question | answer |". With a ruler line (| --- | --- |) second, the
+  // first line holds the column heads; without one, every line is a row.
+  const isTableLine = (line) => /^\s*\|.*\|/.test(line);
+  const isRuler = (cells) => cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell));
+
+  // The cells of one table line. A bar written as \| stays inside its cell.
+  function tableCells(line) {
+    const body = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+    return body.split(/(?<!\\)\|/).map((cell) => cell.replace(/\\\|/g, '|').trim());
+  }
+
+  function tableHtml(rows) {
+    const head = rows.length > 1 && isRuler(rows[1]) ? rows[0] : null;
+    const body = (head ? rows.slice(2) : rows).filter((cells) => !isRuler(cells));
+    const width = Math.max(...rows.map((cells) => cells.length));
+    // A line break inside a cell is written <br> by the model; it is the one tag let through.
+    const cell = (text) => inline(text || '').replace(/&lt;br\s*\/?&gt;/gi, '<br>');
+    const line = (cells, tag) => `<tr>${Array.from({ length: width }, (_x, n) => `<${tag}>${cell(cells[n])}</${tag}>`).join('')}</tr>`;
+    return `<div class="tbl"><table>${head ? `<thead>${line(head, 'th')}</thead>` : ''}<tbody>${body.map((cells) => line(cells, 'td')).join('')}</tbody></table></div>`;
+  }
+
+  // Markdown to HTML for model answers: headings, lists, quotes, tables, code,
+  // emphasis. Everything is escaped first; no raw HTML passes through.
   function markdown(source) {
     const lines = String(source || '').replace(/\r\n/g, '\n').split('\n');
     const html = [];
@@ -124,6 +146,17 @@
           i += 1;
         }
         html.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+        continue;
+      }
+      if (isTableLine(line) && i + 1 < lines.length && isTableLine(lines[i + 1])) {
+        closeAll();
+        const rows = [];
+        while (i < lines.length && isTableLine(lines[i])) {
+          rows.push(tableCells(lines[i]));
+          i += 1;
+        }
+        i -= 1;
+        html.push(tableHtml(rows));
         continue;
       }
       const heading = line.match(/^(#{1,4})\s+(.*)$/);

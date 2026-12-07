@@ -133,6 +133,66 @@ with sync_playwright() as p:
     shot(page, '04-error')
     assert page.locator('.err').count() == 1
 
+    # A table in an answer is drawn as a table, with or without a row of heads.
+    table = "Facts:\n\n| Item | Value | Source |\n| --- | --- | --- |\n| Fee | **12 percent** | Script |\n| Travel | Not stated<br>Ask finance | Script |\n| Accreditation | Recognised by the national council and partnered with two industry bodies, as the deck says on its second slide | Company_5Year_Projection.xlsx (planning assumptions) |\n\nQuestions:\n\n| Why a board? | \"We want your guidance.\" |\n| How long? | \"Eight hours a month.\" |"
+    page.evaluate("__emit('engine', { type: 'turn:start', turn: { id: 't-table', kind: 'ask', question: 'The facts?', text: '', error: '', hasScreenshot: false, done: false }, status: 'Thinking…' })")
+    page.evaluate("(t) => __emit('engine', { type: 'turn:done', id: 't-table', text: t })", table)
+    page.wait_for_timeout(100)
+    drawn = page.evaluate("""() => {
+      const md = [...document.querySelectorAll('.turn')].at(-1).querySelector('.md');
+      const s = document.querySelector('.panel .scroll');
+      return { tables: md.querySelectorAll('table').length, heads: md.querySelectorAll('th').length, cells: md.querySelectorAll('td').length,
+               strong: md.querySelectorAll('td strong').length, br: md.querySelectorAll('td br').length, bars: md.innerText.includes('|'), wide: s.scrollWidth - s.clientWidth,
+               label: (() => { const r = document.createRange(); r.selectNodeContents([...md.querySelectorAll('td')].find((td) => td.textContent === 'Accreditation')); return r.getClientRects().length; })() };
+    }""")
+    assert drawn['label'] == 1, ('a one-word label stays on one line; it is not broken to make room', drawn)
+    del drawn['label']
+    assert drawn == {'tables': 2, 'heads': 3, 'cells': 13, 'strong': 1, 'br': 1, 'bars': False, 'wide': 0}, drawn
+    shot(page, '04a-table')
+
+    # A long answer (a whole script): it rests at its first line, the panel
+    # scrolls to its last one, and the scrollbar is there to be seen and used.
+    script = "# Opening script\n\n" + "\n\n".join(f"**Step {i}.** Say line {i} to the customer, slowly and clearly, then wait for the answer before the next point." for i in range(1, 61))
+    page.evaluate("__emit('engine', { type: 'turn:start', turn: { id: 't-long', kind: 'ask', question: 'Show me the full script', text: '', error: '', hasScreenshot: false, done: false }, status: 'Thinking…' })")
+    for upto in range(300, len(script) + 600, 600):
+        page.evaluate("(t) => __emit('engine', { type: 'turn:delta', id: 't-long', text: t })", script[:upto])
+    page.evaluate("(t) => __emit('engine', { type: 'turn:done', id: 't-long', text: t, cut: false })", script)
+    page.wait_for_timeout(150)
+    long = page.evaluate("""() => {
+      const s = document.querySelector('.panel .scroll');
+      const q = [...s.querySelectorAll('.turn')].at(-1).querySelector('.q .bubble').getBoundingClientRect();
+      const r = s.getBoundingClientRect();
+      return { more: s.scrollHeight - s.clientHeight, bar: s.offsetWidth - s.clientWidth, question: q.top - r.top, box: [r.left, r.top, r.width, r.height] };
+    }""")
+    assert long['more'] > 1000, long
+    assert long['bar'] >= 8, ('the scrollbar is always there to see', long)
+    assert 0 <= long['question'] < 40, ('a long answer is shown from its question, not from its end', long)
+    assert page.locator('.turn .again').count() == 0
+    shot(page, '04b-long-answer-start')
+    bx, by, bw, bh = long['box']
+    page.mouse.move(bx + bw / 2, by + bh / 2)
+    for _ in range(40):
+        page.mouse.wheel(0, 400)
+    page.wait_for_timeout(200)
+    end = page.evaluate("() => { const s = document.querySelector('.panel .scroll'); return [s.scrollTop, s.scrollHeight - s.clientHeight, s.innerText.includes('Say line 60 to the customer')]; }")
+    assert abs(end[0] - end[1]) < 2 and end[2], ('the wheel reaches the last line', end)
+    shot(page, '04c-long-answer-end')
+    # a press on the scrollbar scrolls the answer; it does not pick the window up
+    page.evaluate('window.__calls.length = 0')
+    page.mouse.move(bx + bw - 5, by + 30)
+    page.mouse.down()
+    page.mouse.move(bx + bw - 5, by + 90)
+    page.mouse.up()
+    assert sent('overlay:drag') == [], sent('overlay:drag')
+    # an answer that the length limit cut says so, and the newest one offers the rest
+    page.evaluate("(t) => __emit('engine', { type: 'turn:done', id: 't-long', text: t, cut: true })", script)
+    page.wait_for_timeout(100)
+    assert 'reached the length limit' in page.locator('.turn .again').inner_text()
+    page.evaluate('window.__calls.length = 0')
+    page.click('.turn .again .linkbtn')
+    assert ['ask', {'text': 'Continue exactly where you stopped.', 'useScreen': False}] in page.evaluate('window.__calls'), page.evaluate('window.__calls')
+    page.click('textarea')
+
     # Esc closes the panel, then start a session
     page.keyboard.press('Escape')
     assert page.locator('.panel').is_hidden()
