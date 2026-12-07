@@ -46,19 +46,55 @@ with sync_playwright() as p:
     page.click('.notice .tool')
     assert page.locator('.notice').count() == 0
     shot(page, '01-bar')
-    # dragging: pressing on the mark starts a drag, moving reports it, letting go ends it
+    # Moving: a press on the mark that travels is a drag. It starts once the
+    # pointer has moved a little, reports its moves, and ends when let go.
+    def sent(name):
+        return [c[1:] for c in page.evaluate('window.__calls') if c[0] == 'send:' + name]
     grip = page.locator('.grip').bounding_box()
-    page.mouse.move(grip['x'] + grip['width'] / 2, grip['y'] + grip['height'] / 2)
+    gx, gy = grip['x'] + grip['width'] / 2, grip['y'] + grip['height'] / 2
+    page.mouse.move(gx, gy)
     page.mouse.down()
-    page.mouse.move(grip['x'] + 60, grip['y'] + 90)
-    assert page.locator('.bar.dragging').count() == 1
+    page.mouse.move(gx + 2, gy + 1)
+    assert sent('overlay:drag') == [['arm']], 'a couple of points is not a drag yet'
+    page.mouse.move(gx + 60, gy + 90)
+    assert page.locator('#root.dragging').count() == 1
     page.mouse.up()
-    drags = [c[1] for c in page.evaluate('window.__calls') if c[0] == 'send:overlay:drag']
-    assert drags[0] == 'start' and 'move' in drags and drags[-1] == 'end', drags
-    assert page.locator('.bar.dragging').count() == 0
+    drags = [d[0] for d in sent('overlay:drag')]
+    assert drags[:2] == ['arm', 'start'] and 'move' in drags and drags[-1] == 'end', drags
+    assert page.locator('#root.dragging').count() == 0
+    assert sent('overlay:mini') == [], 'a drag is not a click'
+
+    # Tucking away: a click on the mark asks for the small icon.
+    page.evaluate('window.__calls.length = 0')
+    page.mouse.move(gx, gy)
+    page.mouse.down()
+    page.mouse.up()
+    assert sent('overlay:mini') == [[True]] and sent('overlay:drag') == [['arm']], page.evaluate('window.__calls')
+    page.evaluate("() => { __state.app.overlay = { up: false, max: 680, mini: true }; __emit('state', __state); }")
+    page.wait_for_timeout(100)
+    small = page.evaluate("() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); return { root: [r('#root').width, r('#root').height], orb: [r('.orb').width, r('.orb').height], bar: getComputedStyle(document.querySelector('.bar')).display }; }")
+    assert small['root'] == [76, 76] and small['orb'] == [48, 48] and small['bar'] == 'none', small
+    shot(page, '01c-tucked-away')
+    # the small icon: a drag moves it, a click brings the bar back
+    page.evaluate('window.__calls.length = 0')
+    page.mouse.move(38, 38)
+    page.mouse.down()
+    page.mouse.move(120, 90)
+    page.mouse.up()
+    drags = [d[0] for d in sent('overlay:drag')]
+    assert drags[:2] == ['arm', 'start'] and drags[-1] == 'end' and sent('overlay:mini') == [], page.evaluate('window.__calls')
+    page.evaluate('window.__calls.length = 0')
+    page.mouse.move(38, 38)
+    page.mouse.down()
+    page.mouse.up()
+    assert sent('overlay:mini') == [[False]], page.evaluate('window.__calls')
+    page.evaluate("() => { delete __state.app.overlay; __emit('state', __state); }")
+    page.wait_for_timeout(100)
+    assert page.locator('.bar').is_visible() and page.locator('.orb').is_hidden()
+
     page.evaluate('window.__calls.length = 0')
     page.click('.tool >> nth=1')  # a button on the bar is not a drag handle
-    assert not [c for c in page.evaluate('window.__calls') if c[0] == 'send:overlay:drag']
+    assert sent('overlay:drag') == [] and sent('overlay:mini') == []
     page.keyboard.press('Escape')
     assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--see').trim()") == '0.62'
     page.evaluate("() => { __state.settings.panelOpacity = 0.4; __emit('state', __state); }")
@@ -159,6 +195,28 @@ with sync_playwright() as p:
     shot(page, '12-detail-transcript')
     page.click('.tab >> nth=2')
     shot(page, '13-detail-questions')
+    # A panel is moved by its title and its empty parts; its text is still
+    # selected by pressing on the letters, and its buttons are only buttons.
+    page.click('.tab >> nth=0')
+    def press_and_pull(x, y):
+        page.evaluate('window.__calls.length = 0')
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 40, y + 30)
+        page.mouse.up()
+        return [c[1] for c in page.evaluate('window.__calls') if c[0] == 'send:overlay:drag']
+    box = lambda q: page.locator(q).first.bounding_box()
+    title = box('.d-title')
+    assert press_and_pull(title['x'] + 30, title['y'] + title['height'] / 2)[:2] == ['arm', 'start'], 'the title moves the window'
+    foot = box('.panel .foot')
+    assert press_and_pull(foot['x'] + foot['width'] / 2, foot['y'] + foot['height'] / 2)[:2] == ['arm', 'start'], 'the empty middle of the footer moves it'
+    para = box('.scroll .md li')
+    assert press_and_pull(para['x'] + 12, para['y'] + para['height'] / 2) == [], 'a press on the letters selects text'
+    assert press_and_pull(para['x'] + para['width'] - 6, para['y'] + para['height'] / 2)[:2] == ['arm', 'start'], 'the empty end of a line moves it'
+    copy = box('.panel .foot .linkbtn')
+    assert press_and_pull(copy['x'] + 8, copy['y'] + 8) == [], 'a button does not move it'
+    page.evaluate('window.getSelection().removeAllRanges()')
+
     # Little room where the bar is: the whole page may only be 300px tall. The
     # panel gives way and scrolls inside; nothing is cut off.
     page.click('.tab >> nth=0')

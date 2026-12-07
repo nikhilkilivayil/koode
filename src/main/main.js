@@ -16,7 +16,7 @@ const { SttStream, testElevenLabsKey } = require('./stt');
 const { captureScreen } = require('./capture');
 const { extractFile, SUPPORTED } = require('./extract');
 const { formatClock } = require('./context');
-const { placeBar, overNothing } = require('./placement');
+const { placeBar, overNothing, miniSpot } = require('./placement');
 
 const isMac = process.platform === 'darwin';
 const PAD = 14; // transparent margin around the bar, room for its shadow
@@ -26,6 +26,7 @@ const MIN_H = 56 + PAD * 2;
 const MAX_H = 680;
 const MOST_ROOM = MAX_H - MIN_H; // the tallest everything under the bar gets
 const MOVE_STEP = 64;
+const MINI_BOX = 48 + PAD * 2; // the window when the bar is tucked away: the icon and its clear margin
 
 const RENDERER = path.join(__dirname, '..', 'renderer');
 const PRELOAD = path.join(__dirname, '..', 'preload', 'preload.js');
@@ -116,6 +117,10 @@ let pageHeight = MIN_H;
 // it. The page reports the bar's real height, which depends on the fonts.
 let barBox = MIN_H;
 let barBoxSeen = false;
+// Tucked away: only a small round icon shows, in a window of its own size that
+// can be put anywhere. A click on it brings the bar back where it was.
+let mini = false;
+let miniAt = null; // top-left corner of that small window
 
 function decidePlace(at) {
   const display = displayOfBar(at.x, at.y);
@@ -141,6 +146,7 @@ function decidePlace(at) {
 // of the page is tied to the window's top edge. The part of this taller window
 // that shows nothing lets the mouse through (see checkPointer).
 function overlayBounds() {
+  if (mini) return { x: miniAt.x, y: miniAt.y, width: MINI_BOX, height: MINI_BOX };
   if (place.up) return { x: barAt.x, y: barAt.y - place.room, width: WIN_W, height: barBox + place.room };
   return { x: barAt.x, y: barAt.y, width: WIN_W, height: clamp(Math.round(pageHeight), MIN_H, barBox + place.room) };
 }
@@ -162,7 +168,7 @@ function layoutOverlay() {
 // With panels over the bar the window already has the full room.
 function fitOverlay() {
   if (!overlay || overlay.isDestroyed() || !barAt) return;
-  if (!place.up) {
+  if (!place.up && !mini) {
     const have = overlay.getBounds();
     const { height } = overlayBounds();
     if (have.height !== height || have.width !== WIN_W) {
@@ -181,12 +187,73 @@ function settleBar({ save = true } = {}) {
   const saved = store.getSettings().overlayPosition;
   if (save && (!saved || saved.x !== barAt.x || saved.y !== barAt.y)) store.setSettings({ overlayPosition: { ...barAt } });
   const next = decidePlace(barAt);
-  if (next.up !== place.up || next.room !== place.room) {
+  if (next.up === place.up && next.room === place.room) {
+    layoutOverlay();
+    return;
+  }
+  const apply = () => {
     place = next;
     diag('overlay:place', { up: place.up, room: place.room });
     broadcastState();
+    layoutOverlay();
+  };
+  // Panels changing sides makes the window jump; a change of room alone does not.
+  if (next.up !== place.up && !mini) jump(apply);
+  else apply();
+}
+
+// The picture of the page is tied to the window's top-left corner and takes a
+// few frames to catch up after the window changes. When the window jumps to a
+// different place or size, it is hidden for that moment, so nothing is seen in
+// the wrong spot.
+let jumpTimer = null;
+
+function jump(change) {
+  if (!overlay || overlay.isDestroyed()) return;
+  clearTimeout(jumpTimer);
+  overlay.setOpacity(0);
+  try {
+    change();
+  } finally {
+    jumpTimer = setTimeout(() => {
+      if (overlay && !overlay.isDestroyed()) overlay.setOpacity(1);
+    }, 120);
   }
-  layoutOverlay();
+}
+
+// A place for the small icon that is still on a screen.
+function miniOnScreen(position) {
+  if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) return false;
+  return screen.getAllDisplays().some((d) => {
+    const b = d.bounds;
+    return position.x + MINI_BOX > b.x + PAD && position.x < b.x + b.width - PAD
+      && position.y + MINI_BOX > b.y + PAD && position.y < b.y + b.height - PAD;
+  });
+}
+
+function defaultMiniSpot() {
+  const area = displayOfBar(barAt.x, barAt.y).workArea;
+  return miniSpot({ barY: barAt.y, barHeight: barBox, size: MINI_BOX, pad: PAD, area });
+}
+
+// Tucks the bar away as a small icon, or brings it back.
+function setMini(on) {
+  if (!overlay || overlay.isDestroyed() || !barAt || mini === on) return;
+  jump(() => {
+    drag = null;
+    armed = null;
+    if (on) {
+      const saved = store.getSettings().miniPosition;
+      miniAt = miniOnScreen(saved) ? { x: saved.x, y: saved.y } : defaultMiniSpot();
+    } else {
+      place = decidePlace(barAt);
+    }
+    mini = on;
+    store.setSettings({ overlayMini: on });
+    broadcastState();
+    layoutOverlay();
+  });
+  diag('overlay:mini', { on });
 }
 
 // Dragging the bar. The page says when a drag starts, moves and ends; the bar
@@ -196,12 +263,21 @@ function settleBar({ save = true } = {}) {
 // low on the screen. Moved from here, the bar goes anywhere on its screen and
 // panels switch sides on the way.
 let drag = null;
+let armed = null; // where the pointer and the bar were when the button went down
 
 function dragBar(phase) {
   if (!overlay || overlay.isDestroyed() || !barAt) return;
   const pointer = screen.getCursorScreenPoint();
+  if (phase === 'arm') {
+    armed = { pointer, from: { ...(mini ? miniAt : barAt) } };
+    return;
+  }
   if (phase === 'start') {
-    drag = { pointer, from: { ...barAt } };
+    // A press becomes a drag only after the pointer has travelled a little.
+    // The drag is still measured from where the button went down, so the bar
+    // stays under the pointer exactly where it was grabbed.
+    drag = armed || { pointer, from: { ...(mini ? miniAt : barAt) } };
+    armed = null;
     setPassing(false);
     return;
   }
@@ -209,6 +285,19 @@ function dragBar(phase) {
   const display = screen.getDisplayNearestPoint(pointer);
   const area = display.workArea;
   const bottom = display.bounds.y + display.bounds.height;
+  if (mini) {
+    // The small icon goes anywhere on the screen, Dock included.
+    miniAt = {
+      x: clamp(Math.round(drag.from.x + pointer.x - drag.pointer.x), area.x - PAD, area.x + area.width - MINI_BOX + PAD),
+      y: clamp(Math.round(drag.from.y + pointer.y - drag.pointer.y), area.y, bottom - MINI_BOX + PAD),
+    };
+    if (phase === 'end') {
+      drag = null;
+      store.setSettings({ miniPosition: { ...miniAt } });
+    }
+    layoutOverlay();
+    return;
+  }
   barAt = {
     x: clamp(Math.round(drag.from.x + pointer.x - drag.pointer.x), area.x - PAD, area.x + area.width - WIN_W + PAD),
     y: clamp(Math.round(drag.from.y + pointer.y - drag.pointer.y), area.y - PAD, bottom - barBox + PAD),
@@ -237,7 +326,7 @@ function setPassing(on) {
 function checkPointer() {
   if (!overlay || overlay.isDestroyed()) return;
   // During a drag the window keeps the mouse, or the drag would lose its end.
-  if (drag || !place.up || !overlay.isVisible()) {
+  if (drag || mini || !place.up || !overlay.isVisible()) {
     setPassing(false);
     return;
   }
@@ -250,7 +339,7 @@ function checkPointer() {
 }
 
 function syncPointerWatch() {
-  const wanted = Boolean(overlay && !overlay.isDestroyed() && place.up && overlay.isVisible());
+  const wanted = Boolean(overlay && !overlay.isDestroyed() && place.up && !mini && overlay.isVisible());
   if (wanted && !pointerTimer) pointerTimer = setInterval(checkPointer, 25);
   if (!wanted && pointerTimer) {
     clearInterval(pointerTimer);
@@ -292,6 +381,11 @@ function createOverlay() {
   barBox = MIN_H;
   barBoxSeen = false;
   passing = false;
+  mini = Boolean(store.getSettings().overlayMini);
+  if (mini) {
+    const spot = store.getSettings().miniPosition;
+    miniAt = miniOnScreen(spot) ? { x: spot.x, y: spot.y } : defaultMiniSpot();
+  }
   overlay = new BrowserWindow({
     ...overlayBounds(),
     frame: false,
@@ -342,6 +436,7 @@ function createOverlay() {
     clearTimeout(moveTimer);
     clearInterval(pointerTimer);
     pointerTimer = null;
+    clearTimeout(jumpTimer);
     passing = false;
     drag = null;
     screen.removeListener('display-metrics-changed', onDisplays);
@@ -363,6 +458,9 @@ function createOverlay() {
 // bar itself is.
 function setOverlayHeight(height, barHeight = 0) {
   if (!overlay || overlay.isDestroyed()) return;
+  // Tucked away, the page is only the small icon; the height the bar had stays
+  // as it was, so the window is right the moment the bar comes back.
+  if (mini) return;
   if (barHeight > 0) {
     // The bar gets taller while a long question is typed; its usual height is
     // the smallest one seen.
@@ -411,7 +509,7 @@ function hideOverlay() {
 
 // Moves the bar itself by a step, keeping it on its screen.
 function moveOverlay(dx, dy) {
-  if (!overlayVisible() || !barAt) return;
+  if (!overlayVisible() || !barAt || mini) return;
   const area = displayOfBar(barAt.x, barAt.y).workArea;
   barAt = {
     x: clamp(barAt.x + dx, area.x - PAD, area.x + area.width - WIN_W + PAD),
@@ -549,6 +647,7 @@ function runCommand(id) {
       break;
     case 'assist':
       showOverlay({ focus: false });
+      setMini(false); // the answer has to be seen
       sendCommand('assist');
       break;
     case 'toggleSession':
@@ -603,7 +702,7 @@ function publicState() {
       keysLocked: store.keysLocked(),
       // Where panels open from the bar and how tall the bar's page may get
       // there (see placement.js).
-      overlay: { up: place.up, max: barBox + place.room },
+      overlay: { up: place.up && !mini, max: barBox + place.room, mini },
     },
     settings,
     keys: store.hasKeys(),
@@ -834,8 +933,9 @@ function registerIpc() {
     else checkPointer();
   });
   ipcMain.on('overlay:drag', (_event, phase) => {
-    if (phase === 'start' || phase === 'move' || phase === 'end') dragBar(phase);
+    if (phase === 'arm' || phase === 'start' || phase === 'move' || phase === 'end') dragBar(phase);
   });
+  ipcMain.on('overlay:mini', (_event, on) => setMini(Boolean(on)));
   ipcMain.on('overlay:hide', () => hideOverlay());
   ipcMain.on('overlay:blur', () => {
     if (overlay && !overlay.isDestroyed()) overlay.blur();
@@ -932,7 +1032,11 @@ app.whenReady().then(() => {
   engine.on('event', (event) => {
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('engine', event);
     if (event.type === 'session:state') refreshTray();
-    if (event.type === 'notice') diag('notice', { level: event.level, message: event.message, action: event.action || null });
+    if (event.type === 'notice') {
+      diag('notice', { level: event.level, message: event.message, action: event.action || null });
+      // A warning or an error is not left unseen behind the small icon.
+      if (event.level === 'error' || event.level === 'warn') setMini(false);
+    }
   });
 
   // Only Koode's own pages run here; they may use the microphone and screen audio.
@@ -963,7 +1067,7 @@ app.whenReady().then(() => {
     require(process.env.KOODE_TEST_HOOK)({
       app, store, engine, openSettings, showOverlay, hideOverlay, runCommand,
       getOverlay: () => overlay,
-      getPlacement: () => ({ ...place, barAt: { ...barAt }, passing, watching: Boolean(pointerTimer) }),
+      getPlacement: () => ({ ...place, barAt: { ...barAt }, passing, watching: Boolean(pointerTimer), mini, miniAt: miniAt && { ...miniAt } }),
       getSettingsWindow: () => settingsWin,
       isQuitting: () => quitting,
     });

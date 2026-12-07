@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { MIN_ROOM, RUNWAY, roomUnder, roomOver, placeBar, overNothing } = require('../src/main/placement');
+const { MIN_ROOM, RUNWAY, roomUnder, roomOver, placeBar, overNothing, miniSpot } = require('../src/main/placement');
 
 // The bar's box is 84 high with a 14 clear margin; a panel gets 596 at most.
 const bar = { barHeight: 84, pad: 14, most: 596 };
@@ -60,4 +60,19 @@ test('over the clear part of a tall window the mouse goes through; near the bar 
   // A panel 300 high is open over the bar: the page is 84 + 8 + 300 = 392 tall.
   assert.equal(at(400, 200, 392), true, 'well above the panel');
   assert.equal(at(400, 400, 392), false, 'on the panel');
+});
+
+test('the small icon first goes to the right edge of the screen, level with the bar', () => {
+  // A 1512 x 949 work area under a 33-high menu bar; the icon's window is 76
+  // with a 14 clear margin, so the icon itself is 48 wide.
+  const area = { x: 0, y: 33, width: 1512, height: 949 };
+  const spot = miniSpot({ barY: 671, barHeight: 86, size: 76, pad: 14, area });
+  assert.equal(spot.x + 76 - 14, 1512 - 8, 'the icon ends 8 from the edge');
+  assert.equal(spot.y, 676, 'centred on the bar: 671 + (86 - 76) / 2');
+  // A bar at the very top or bottom still leaves the icon on the screen.
+  assert.equal(miniSpot({ barY: 10, barHeight: 86, size: 76, pad: 14, area }).y, 33);
+  assert.equal(miniSpot({ barY: 980, barHeight: 86, size: 76, pad: 14, area }).y, 33 + 949 - 76 + 14);
+  // On a second screen to the right, the icon goes to that screen's edge.
+  const second = { x: 1512, y: 0, width: 1920, height: 1080 };
+  assert.equal(miniSpot({ barY: 400, barHeight: 86, size: 76, pad: 14, area: second }).x, 1512 + 1920 - 76 + 14 - 8);
 });

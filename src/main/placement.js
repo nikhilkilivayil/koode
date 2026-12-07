@@ -52,4 +52,14 @@ function overNothing({ pointer, win, shown, runway = RUNWAY }) {
   return inWindow && pointer.y < win.y + win.height - shown - runway;
 }
 
-module.exports = { MIN_ROOM, RUNWAY, roomUnder, roomOver, placeBar, overNothing };
+// Where the small icon goes the first time the bar is tucked away: at the right
+// edge of the bar's screen, level with the bar. `size` is the icon's window,
+// clear margin included, so the window may hang over the edge by `pad`; `gap`
+// is what stays between the icon itself and the edge of the screen.
+function miniSpot({ barY, barHeight, size, pad, area, gap = 8 }) {
+  const x = area.x + area.width - size + pad - gap;
+  const y = Math.round(barY + (barHeight - size) / 2);
+  return { x, y: Math.max(area.y, Math.min(y, area.y + area.height - size + pad)) };
+}
+
+module.exports = { MIN_ROOM, RUNWAY, roomUnder, roomOver, placeBar, overNothing, miniSpot };

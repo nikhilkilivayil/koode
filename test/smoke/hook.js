@@ -154,9 +154,26 @@ module.exports = async function smoke(k) {
     // Dragging goes through the app, not the system: start, move, end. The
     // pointer does not move in this test, so the bar must stay where it is.
     const beforeDrag = k.getPlacement().barAt;
-    await js('window.koode.send("overlay:drag", "start"); window.koode.send("overlay:drag", "move"); window.koode.send("overlay:drag", "end");');
+    await js('window.koode.send("overlay:drag", "arm"); window.koode.send("overlay:drag", "start"); window.koode.send("overlay:drag", "move"); window.koode.send("overlay:drag", "end");');
     await wait(200);
     check('a drag that goes nowhere leaves the bar in place', JSON.stringify(k.getPlacement().barAt) === JSON.stringify(beforeDrag) && store.getSettings().overlayPosition.y === beforeDrag.y, JSON.stringify(k.getPlacement()));
+
+    // Tucked away: the window becomes the small icon at the right edge of the
+    // screen; a drag that goes nowhere leaves it there; then the bar comes back.
+    const barBounds = overlay.getBounds();
+    await js('window.koode.send("overlay:mini", true)');
+    await wait(400);
+    const tucked = overlay.getBounds();
+    const workArea = require('electron').screen.getPrimaryDisplay().workArea;
+    check('tucked away, the window is the small icon at the right edge of the screen', tucked.width === 76 && tucked.height === 76 && tucked.x + 76 - 14 === workArea.x + workArea.width - 8 && k.getPlacement().mini === true && store.getSettings().overlayMini === true, JSON.stringify({ tucked, workArea }));
+    check('the page shows only the icon', await js('document.querySelector("#root").classList.contains("tucked") && getComputedStyle(document.querySelector(".bar")).display === "none" && getComputedStyle(document.querySelector(".orb")).display === "grid"'));
+    await snap(overlay, '08-tucked-away');
+    await js('window.koode.send("overlay:drag", "start"); window.koode.send("overlay:drag", "move"); window.koode.send("overlay:drag", "end");');
+    await wait(200);
+    check('its place is remembered after a drag', JSON.stringify(store.getSettings().miniPosition) === JSON.stringify({ x: tucked.x, y: tucked.y }), JSON.stringify(store.getSettings().miniPosition));
+    await js('window.koode.send("overlay:mini", false)');
+    await wait(400);
+    check('and the bar comes back where it was', JSON.stringify(overlay.getBounds()) === JSON.stringify(barBounds) && k.getPlacement().mini === false && await js('!document.querySelector("#root").classList.contains("tucked")'), JSON.stringify(overlay.getBounds()));
 
     // privacy toggle and shortcuts
     await js('window.koode.invoke("settings:set", { hideFromCapture: true })');

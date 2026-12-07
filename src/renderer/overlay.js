@@ -67,12 +67,15 @@
   const historyBtn = h('button', { class: 'tool', type: 'button', title: 'History', 'aria-label': 'History', html: icon('history', 17) });
   const settingsBtn = h('button', { class: 'tool', type: 'button', title: 'Settings', 'aria-label': 'Settings', html: icon('sliders', 17) });
   const bar = h('div', { class: 'bar' },
-    h('div', { class: 'grip', title: 'Drag to move', html: mark(24) }),
+    h('div', { class: 'grip', title: 'Click to tuck Koode away · drag to move it', html: mark(24) }),
     h('div', { class: 'ask' }, screenBtn, input, sendBtn),
     modeChip, recSlot, hideBtn, historyBtn, settingsBtn);
   const noticeSlot = h('div', {});
   const panel = h('div', { class: 'panel', hidden: true });
-  root.append(bar, noticeSlot, panel);
+  // What is left on screen when the bar is tucked away: a small round icon.
+  const orb = h('button', { class: 'orb', type: 'button', title: 'Show Koode · drag to move', 'aria-label': 'Show Koode' },
+    h('span', { html: mark(24) }), h('span', { class: 'live' }));
+  root.append(bar, noticeSlot, panel, orb);
 
   // The window is fitted to the page; the bar's own height tells where the bar
   // is inside it when panels open over the bar.
@@ -91,40 +94,114 @@
   };
   window.addEventListener('mousemove', (event) => {
     const el = event.target;
-    reportPointer(Boolean(el && el.closest && el.closest('.bar, .panel, .notice')));
+    reportPointer(Boolean(el && el.closest && el.closest('.bar, .panel, .notice, .orb')));
   }, { passive: true });
   document.addEventListener('mouseleave', () => reportPointer(false));
 
-  // Dragging the bar by its mark or by any empty part of it. The main process
-  // moves the bar after the pointer; from here it only learns that a drag has
-  // started, that the pointer moved, and that the button was let go.
-  let dragging = null;
-  const endDrag = () => {
-    if (dragging === null) return;
-    const id = dragging;
-    dragging = null;
-    bar.classList.remove('dragging');
-    try { bar.releasePointerCapture(id); } catch { /* already released */ }
-    api.send('overlay:drag', 'end');
-  };
-  bar.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || dragging !== null) return;
-    if (event.target !== bar && !event.target.closest('.grip')) return;
-    dragging = event.pointerId;
-    bar.setPointerCapture(event.pointerId);
-    bar.classList.add('dragging');
-    api.send('overlay:drag', 'start');
-    event.preventDefault();
+  // Moving and tucking away.
+  //
+  // The bar and its panels are moved by pressing on any part that is not a
+  // control and not text: the bar's mark and gaps, a panel's title, its footer,
+  // the space around its content. The main process moves the window after the
+  // pointer; from here it only learns that a drag has started, that the pointer
+  // moved, and that the button was let go.
+  //
+  // A press that goes nowhere is a click. On the bar's mark it tucks the bar
+  // away as a small round icon; on that icon it brings the bar back.
+  const NOT_A_HANDLE = 'button:not(.orb), a, input, textarea, select, summary, [role="tab"], [role="switch"], .ask';
+  const TEXT_TO_SELECT = '.md, .q .bubble, .tl .text, .err, .notice .msg';
+  const DRAG_AFTER = 5; // points the pointer travels before a press counts as a drag
+  let press = null; // { id, x, y, click, dragging }
+
+  // True when the press is right on a letter, where a text selection starts.
+  function onLetters(event) {
+    const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(event.clientX, event.clientY) : null;
+    if (!caret || caret.startContainer.nodeType !== Node.TEXT_NODE) return false;
+    const node = caret.startContainer;
+    const range = document.createRange();
+    for (const [from, to] of [[caret.startOffset - 1, caret.startOffset], [caret.startOffset, caret.startOffset + 1]]) {
+      if (from < 0 || to > node.length) continue;
+      range.setStart(node, from);
+      range.setEnd(node, to);
+      for (const r of range.getClientRects()) {
+        if (event.clientX >= r.left - 2 && event.clientX <= r.right + 2 && event.clientY >= r.top - 2 && event.clientY <= r.bottom + 2) return true;
+      }
+    }
+    return false;
+  }
+
+  // True when the press is on the scrollbar of a list that scrolls.
+  function onScrollbar(event) {
+    for (let el = event.target; el && el !== root; el = el.parentElement) {
+      if (el.scrollHeight <= el.clientHeight + 1) continue;
+      const overflow = getComputedStyle(el).overflowY;
+      if (overflow !== 'auto' && overflow !== 'scroll') continue;
+      if (event.clientX >= el.getBoundingClientRect().right - 12) return true;
+    }
+    return false;
+  }
+
+  function endPress(clicked) {
+    if (!press) return;
+    const done = press;
+    press = null;
+    root.classList.remove('dragging');
+    if (done.dragging) {
+      try { root.releasePointerCapture(done.id); } catch { /* already released */ }
+      api.send('overlay:drag', 'end');
+    } else if (clicked && done.click === 'tuck') {
+      api.send('overlay:mini', true);
+    } else if (clicked && done.click === 'show') {
+      api.send('overlay:mini', false);
+    }
+  }
+
+  root.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || press) return;
+    const target = event.target;
+    let click = null;
+    if (target.closest('.orb')) click = 'show';
+    else if (target.closest('.grip')) click = 'tuck';
+    else if (!target.closest('.bar, .panel, .notice')) return; // the clear margin around them
+    else if (target.closest(NOT_A_HANDLE)) return;
+    else if (target.closest(TEXT_TO_SELECT) && onLetters(event)) return;
+    else if (onScrollbar(event)) return;
+    press = { id: event.pointerId, x: event.screenX, y: event.screenY, click, dragging: false };
+    api.send('overlay:drag', 'arm'); // the main process notes where the press began
+    // From here every move of this pointer comes to the page, also once it has
+    // left the window, so a quick pull is not lost. A History row is left out:
+    // holding the pointer would take its click away. There the hold starts
+    // with the drag itself.
+    if (!target.closest('.row')) root.setPointerCapture(event.pointerId);
   });
-  bar.addEventListener('pointermove', (event) => {
-    if (dragging === null || event.pointerId !== dragging) return;
-    if (!(event.buttons & 1)) endDrag();
-    else api.send('overlay:drag', 'move');
+  // A press that may become a drag must not start a text selection or take the
+  // keyboard away from the question field.
+  root.addEventListener('mousedown', (event) => {
+    if (press && event.button === 0) event.preventDefault();
   });
-  bar.addEventListener('pointerup', endDrag);
-  bar.addEventListener('pointercancel', endDrag);
-  bar.addEventListener('lostpointercapture', endDrag);
-  window.addEventListener('blur', endDrag);
+  window.addEventListener('pointermove', (event) => {
+    if (!press || event.pointerId !== press.id) return;
+    if (!(event.buttons & 1)) {
+      endPress(false);
+      return;
+    }
+    if (!press.dragging) {
+      if (Math.abs(event.screenX - press.x) + Math.abs(event.screenY - press.y) < DRAG_AFTER) return;
+      press.dragging = true;
+      if (!root.hasPointerCapture(press.id)) root.setPointerCapture(press.id);
+      root.classList.add('dragging');
+      api.send('overlay:drag', 'start');
+    }
+    api.send('overlay:drag', 'move');
+  });
+  window.addEventListener('pointerup', (event) => {
+    if (press && event.pointerId === press.id) endPress(true);
+  });
+  window.addEventListener('pointercancel', () => endPress(false));
+  root.addEventListener('lostpointercapture', () => {
+    if (press && press.dragging) endPress(false);
+  });
+  window.addEventListener('blur', () => endPress(false));
 
   // ---- notices ----------------------------------------------------------------
 
@@ -221,6 +298,9 @@
   let recEl = null;
 
   function renderRec() {
+    // The small icon shows a dot while a call is being listened to.
+    orb.classList.toggle('listening', S.session.state === 'listening');
+    orb.classList.toggle('paused', S.session.state === 'paused');
     recSlot.replaceChildren();
     timeEl = null;
     recEl = null;
@@ -916,7 +996,8 @@
     // Where the bar is on the screen decides whether panels open under it or
     // over it, and how tall everything may get, so nothing runs off the screen.
     const lay = (state.app && state.app.overlay) || {};
-    root.classList.toggle('up', Boolean(lay.up));
+    root.classList.toggle('tucked', Boolean(lay.mini));
+    root.classList.toggle('up', Boolean(lay.up) && !lay.mini);
     if (Number(lay.max) > 0) root.style.setProperty('--win-max', `${Math.round(lay.max)}px`);
     else root.style.removeProperty('--win-max');
     // How solid the bar and panels are; the rest shows the screen behind.

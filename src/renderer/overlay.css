@@ -94,6 +94,75 @@ body {
   margin-bottom: 8px;
 }
 
+/* Tucked away: the bar and its panels are gone from the screen and only a
+   small round icon is left, in a window of its own size. A click on it brings
+   the bar back; it can be dragged anywhere. */
+.orb {
+  display: none;
+  position: relative;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--veil);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 5px 12px -5px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+}
+
+.orb:hover {
+  background: var(--veil-firm);
+}
+
+.orb > span:first-child {
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7));
+}
+
+/* A call is being listened to. */
+.orb .live {
+  display: none;
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ember);
+  border: 2px solid rgba(15, 12, 20, 0.92);
+}
+
+.orb.listening .live,
+.orb.paused .live {
+  display: block;
+}
+
+.orb.paused .live {
+  background: var(--faint);
+}
+
+#root.tucked {
+  width: 76px; /* the icon and the clear margin around it */
+  max-height: none;
+}
+
+#root.tucked > * {
+  display: none;
+}
+
+#root.tucked > .orb {
+  display: grid;
+}
+
+/* While the bar, a panel or the small icon is being dragged. */
+#root.dragging,
+#root.dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
 /* ---- bar ---- */
 
 .bar {
@@ -109,8 +178,10 @@ body {
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-/* The bar is dragged by its mark or by any empty part of it; overlay.js and the
-   main process move it (see dragBar in main.js for why macOS is not asked to). */
+/* The bar is dragged by its mark or by any part that is not a control, and so
+   are the panels; overlay.js and the main process move it (see dragBar in
+   main.js for why macOS is not asked to). A click on the mark tucks the bar
+   away. */
 .grip {
   width: 34px;
   height: 40px;
@@ -120,10 +191,6 @@ body {
   cursor: grab;
 }
 
-.bar.dragging,
-.bar.dragging .grip {
-  cursor: grabbing;
-}
 
 .ask {
   flex: 1;
@@ -827,7 +894,6 @@ body {
   font-weight: 690;
   letter-spacing: -0.01em;
   line-height: 1.25;
-  user-select: text;
 }
 
 .d-chips {
