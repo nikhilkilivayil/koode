@@ -1,0 +1,24 @@
+{
+  "name": "koode",
+  "productName": "Koode",
+  "version": "0.1.0",
+  "description": "Koode: a private on-screen call companion. Ask about your screen, get a live transcript, and script-aware help during calls.",
+  "main": "src/main/main.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "package": "node scripts/package.mjs"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^6.5.438",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.6.1"
+  }
+}

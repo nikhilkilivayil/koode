@@ -1,0 +1,971 @@
+'use strict';
+
+const {
+  app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, dialog, shell, session,
+  desktopCapturer, screen, nativeImage, safeStorage, systemPreferences, clipboard,
+} = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+
+const defaults = require('./defaults');
+const { Store } = require('./store');
+const { Engine } = require('./engine');
+const { streamMessage, testAnthropicKey } = require('./llm');
+const { SttStream, testElevenLabsKey } = require('./stt');
+const { captureScreen } = require('./capture');
+const { extractFile, SUPPORTED } = require('./extract');
+const { formatClock } = require('./context');
+const { placeBar, overNothing } = require('./placement');
+
+const isMac = process.platform === 'darwin';
+const PAD = 14; // transparent margin around the bar, room for its shadow
+const BAR_W = 760;
+const WIN_W = BAR_W + PAD * 2;
+const MIN_H = 56 + PAD * 2;
+const MAX_H = 680;
+const MOST_ROOM = MAX_H - MIN_H; // the tallest everything under the bar gets
+const MOVE_STEP = 64;
+
+const RENDERER = path.join(__dirname, '..', 'renderer');
+const PRELOAD = path.join(__dirname, '..', 'preload', 'preload.js');
+const ASSETS = path.join(__dirname, '..', '..', 'assets');
+// The packaged app is a shell that runs this folder, so the version comes from here.
+const APP_VERSION = require('../../package.json').version;
+
+// ---- diagnostics log ---------------------------------------------------------
+// Technical events only (connections, permissions, errors, counts), kept in
+// logs/koode.log in the Koode folder. Never what was said, asked or answered,
+// and never a key.
+
+const LOG_DIR = process.env.KOODE_DATA_DIR
+  ? path.join(process.env.KOODE_DATA_DIR, 'logs')
+  : path.join(__dirname, '..', '..', 'logs');
+const LOG_FILE = path.join(LOG_DIR, 'koode.log');
+const LOG_MAX_BYTES = 512 * 1024;
+let logState = 'new'; // 'new' | 'on' | 'off'
+
+function diag(event, data = {}) {
+  if (logState === 'off') return;
+  try {
+    if (logState === 'new') {
+      fs.mkdirSync(LOG_DIR, { recursive: true });
+      try {
+        if (fs.statSync(LOG_FILE).size > LOG_MAX_BYTES) fs.renameSync(LOG_FILE, `${LOG_FILE}.1`);
+      } catch { /* no log yet */ }
+      logState = 'on';
+    }
+    fs.appendFileSync(LOG_FILE, `${JSON.stringify({ t: new Date().toISOString(), event, ...data })}\n`);
+  } catch {
+    logState = 'off'; // the folder cannot be written: go without a log
+  }
+}
+
+function permissionStatus() {
+  if (!isMac) return {};
+  const read = (kind) => {
+    try {
+      return systemPreferences.getMediaAccessStatus(kind);
+    } catch {
+      return 'unknown';
+    }
+  };
+  return { microphone: read('microphone'), screen: read('screen') };
+}
+
+let store;
+let engine;
+let overlay = null;
+let settingsWin = null;
+let tray = null;
+let shortcutFailures = [];
+let quitting = false;
+
+if (process.env.KOODE_DATA_DIR) app.setPath('userData', process.env.KOODE_DATA_DIR);
+app.setName(defaults.APP_NAME);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+// ---- windows ---------------------------------------------------------------
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), Math.max(min, max));
+}
+
+function defaultOverlayPosition() {
+  const area = screen.getPrimaryDisplay().workArea;
+  return { x: Math.round(area.x + (area.width - WIN_W) / 2), y: area.y + 10 };
+}
+
+// The screen the bar is on, by where its middle is.
+function displayOfBar(x, y) {
+  return screen.getDisplayNearestPoint({ x: Math.round(x + WIN_W / 2), y: Math.round(y + MIN_H / 2) });
+}
+
+// Where the bar itself sits: the top-left corner of its own box (the window's
+// corner while only the bar shows and panels open under it). This is what is
+// remembered between runs.
+let barAt = null;
+// Which way panels open from there and how tall they may get (placement.js).
+let place = { up: false, room: MOST_ROOM };
+// How tall the bar's page says it is: the bar plus whatever is open.
+let pageHeight = MIN_H;
+// How tall the page is with nothing open: the bar and the clear margin around
+// it. The page reports the bar's real height, which depends on the fonts.
+let barBox = MIN_H;
+let barBoxSeen = false;
+
+function decidePlace(at) {
+  const display = displayOfBar(at.x, at.y);
+  return placeBar({
+    y: at.y,
+    barHeight: barBox,
+    pad: PAD,
+    screenTop: display.workArea.y,
+    // The whole screen counts, Dock included: the bar floats above the Dock anyway.
+    screenBottom: display.bounds.y + display.bounds.height,
+    most: MOST_ROOM,
+  });
+}
+
+// The window for the bar where it is now.
+//
+// Panels under the bar: the window starts at the bar and is as tall as the
+// page, growing downwards. Its top edge never moves, so the bar stays still.
+//
+// Panels over the bar: the window ends at the bar and always has the full room
+// above it; the page hangs from its bottom edge. A window that grew upwards
+// would show the bar jumping for a moment at every change, because the picture
+// of the page is tied to the window's top edge. The part of this taller window
+// that shows nothing lets the mouse through (see checkPointer).
+function overlayBounds() {
+  if (place.up) return { x: barAt.x, y: barAt.y - place.room, width: WIN_W, height: barBox + place.room };
+  return { x: barAt.x, y: barAt.y, width: WIN_W, height: clamp(Math.round(pageHeight), MIN_H, barBox + place.room) };
+}
+
+function layoutOverlay() {
+  if (!overlay || overlay.isDestroyed() || !barAt) return;
+  const want = overlayBounds();
+  const have = overlay.getBounds();
+  if (have.x !== want.x || have.y !== want.y || have.width !== want.width || have.height !== want.height) {
+    overlay.setResizable(true);
+    overlay.setBounds(want);
+    overlay.setResizable(false);
+  }
+  syncPointerWatch();
+}
+
+// The page got taller or shorter. With panels under the bar the window follows,
+// in place: it may be in the middle of a drag, so its position is left alone.
+// With panels over the bar the window already has the full room.
+function fitOverlay() {
+  if (!overlay || overlay.isDestroyed() || !barAt) return;
+  if (!place.up) {
+    const have = overlay.getBounds();
+    const { height } = overlayBounds();
+    if (have.height !== height || have.width !== WIN_W) {
+      overlay.setResizable(true);
+      overlay.setBounds({ x: have.x, y: have.y, width: WIN_W, height });
+      overlay.setResizable(false);
+    }
+  }
+  syncPointerWatch();
+}
+
+// After the bar has moved or the screens changed: remember the place, decide
+// again which way panels open, and put the window where that needs it.
+function settleBar({ save = true } = {}) {
+  if (!overlay || overlay.isDestroyed() || !barAt) return;
+  const saved = store.getSettings().overlayPosition;
+  if (save && (!saved || saved.x !== barAt.x || saved.y !== barAt.y)) store.setSettings({ overlayPosition: { ...barAt } });
+  const next = decidePlace(barAt);
+  if (next.up !== place.up || next.room !== place.room) {
+    place = next;
+    diag('overlay:place', { up: place.up, room: place.room });
+    broadcastState();
+  }
+  layoutOverlay();
+}
+
+// Dragging the bar. The page says when a drag starts, moves and ends; the bar
+// then follows the pointer from here. macOS could drag the window by itself,
+// but it will not let the top of a window pass the menu bar, and with panels
+// over the bar the window reaches far above the bar: the bar would get stuck
+// low on the screen. Moved from here, the bar goes anywhere on its screen and
+// panels switch sides on the way.
+let drag = null;
+
+function dragBar(phase) {
+  if (!overlay || overlay.isDestroyed() || !barAt) return;
+  const pointer = screen.getCursorScreenPoint();
+  if (phase === 'start') {
+    drag = { pointer, from: { ...barAt } };
+    setPassing(false);
+    return;
+  }
+  if (!drag) return;
+  const display = screen.getDisplayNearestPoint(pointer);
+  const area = display.workArea;
+  const bottom = display.bounds.y + display.bounds.height;
+  barAt = {
+    x: clamp(Math.round(drag.from.x + pointer.x - drag.pointer.x), area.x - PAD, area.x + area.width - WIN_W + PAD),
+    y: clamp(Math.round(drag.from.y + pointer.y - drag.pointer.y), area.y - PAD, bottom - barBox + PAD),
+  };
+  if (phase === 'end') drag = null;
+  settleBar({ save: phase === 'end' });
+}
+
+// While panels open over the bar, the window is taller than what it shows.
+// Electron windows take clicks on their clear parts too, so the window is told
+// to let the mouse through whenever the pointer is over the part that shows
+// nothing, and to take it again when the pointer comes near the bar or a panel.
+// Two things watch for that: the page reports the pointer arriving on the bar
+// or a panel at once (mouse moves still reach it while clicks go through), and
+// a timer here checks where the pointer is, in case the page is busy.
+let pointerTimer = null;
+let passing = false;
+
+function setPassing(on) {
+  if (passing === on || !overlay || overlay.isDestroyed()) return;
+  passing = on;
+  if (on) overlay.setIgnoreMouseEvents(true, { forward: true });
+  else overlay.setIgnoreMouseEvents(false);
+}
+
+function checkPointer() {
+  if (!overlay || overlay.isDestroyed()) return;
+  // During a drag the window keeps the mouse, or the drag would lose its end.
+  if (drag || !place.up || !overlay.isVisible()) {
+    setPassing(false);
+    return;
+  }
+  const win = overlay.getBounds();
+  setPassing(overNothing({
+    pointer: screen.getCursorScreenPoint(),
+    win,
+    shown: clamp(Math.round(pageHeight), MIN_H, win.height),
+  }));
+}
+
+function syncPointerWatch() {
+  const wanted = Boolean(overlay && !overlay.isDestroyed() && place.up && overlay.isVisible());
+  if (wanted && !pointerTimer) pointerTimer = setInterval(checkPointer, 25);
+  if (!wanted && pointerTimer) {
+    clearInterval(pointerTimer);
+    pointerTimer = null;
+  }
+  checkPointer();
+}
+
+function onScreen(position) {
+  if (!position) return false;
+  return screen.getAllDisplays().some((d) => {
+    const a = d.workArea;
+    return position.x + WIN_W > a.x + 80 && position.x < a.x + a.width - 80
+      && position.y >= a.y - PAD && position.y < a.y + a.height - 60;
+  });
+}
+
+function webPreferences() {
+  return {
+    preload: PRELOAD,
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    backgroundThrottling: false,
+    spellcheck: false,
+  };
+}
+
+function lockDown(win) {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+}
+
+function createOverlay() {
+  const saved = store.getSettings().overlayPosition;
+  barAt = { ...(onScreen(saved) ? saved : defaultOverlayPosition()) };
+  place = decidePlace(barAt);
+  pageHeight = MIN_H;
+  barBox = MIN_H;
+  barBoxSeen = false;
+  passing = false;
+  overlay = new BrowserWindow({
+    ...overlayBounds(),
+    frame: false,
+    transparent: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    title: defaults.APP_NAME,
+    ...(isMac ? { type: 'panel' } : {}),
+    webPreferences: webPreferences(),
+  });
+  overlay.setAlwaysOnTop(true, 'screen-saver');
+  if (isMac) {
+    overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  }
+  lockDown(overlay);
+  overlay.loadFile(path.join(RENDERER, 'overlay.html'));
+  overlay.once('ready-to-show', () => showOverlay({ focus: false }));
+  diag('overlay:place', { up: place.up, room: place.room });
+  let moveTimer = null;
+  // Dragging the bar moves the window; where the bar is follows from that.
+  // A drag never changes the window's size, and a window that is where the bar
+  // already says was put there by layoutOverlay: neither is a drag.
+  const onMove = () => {
+    if (!overlay || overlay.isDestroyed() || !barAt) return;
+    const b = overlay.getBounds();
+    const want = overlayBounds();
+    if (b.width !== want.width || b.height !== want.height) return;
+    if (b.x === want.x && b.y === want.y) return;
+    barAt = { x: b.x, y: place.up ? b.y + b.height - barBox : b.y };
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(settleBar, 300);
+  };
+  overlay.on('moved', onMove);
+  overlay.on('move', onMove);
+  const onDisplays = () => {
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(settleBar, 300);
+  };
+  screen.on('display-metrics-changed', onDisplays);
+  screen.on('display-removed', onDisplays);
+  overlay.once('closed', () => {
+    clearTimeout(moveTimer);
+    clearInterval(pointerTimer);
+    pointerTimer = null;
+    passing = false;
+    drag = null;
+    screen.removeListener('display-metrics-changed', onDisplays);
+    screen.removeListener('display-removed', onDisplays);
+  });
+  // Closing the bar only hides it; a running session keeps listening.
+  overlay.on('close', (event) => {
+    if (quitting) return;
+    event.preventDefault();
+    hideOverlay();
+  });
+  overlay.on('closed', () => {
+    overlay = null;
+  });
+  applyCapturePrivacy();
+}
+
+// The bar's page reports how tall it is whenever that changes, and how tall the
+// bar itself is.
+function setOverlayHeight(height, barHeight = 0) {
+  if (!overlay || overlay.isDestroyed()) return;
+  if (barHeight > 0) {
+    // The bar gets taller while a long question is typed; its usual height is
+    // the smallest one seen.
+    const box = Math.round(barHeight) + PAD * 2;
+    if (!barBoxSeen || box < barBox) {
+      const changed = box !== barBox;
+      barBox = box;
+      barBoxSeen = true;
+      if (changed && barAt) {
+        place = decidePlace(barAt);
+        broadcastState();
+        pageHeight = clamp(Math.round(height), MIN_H, MAX_H);
+        layoutOverlay();
+        return;
+      }
+    }
+  }
+  pageHeight = clamp(Math.round(height), MIN_H, MAX_H);
+  fitOverlay();
+}
+
+function overlayVisible() {
+  return Boolean(overlay && !overlay.isDestroyed() && overlay.isVisible());
+}
+
+function showOverlay({ focus = true } = {}) {
+  if (!overlay || overlay.isDestroyed()) createOverlay();
+  if (focus) {
+    overlay.show();
+    overlay.webContents.send('command', { name: 'focusInput' });
+  } else {
+    overlay.showInactive();
+  }
+  syncPointerWatch();
+  registerShortcuts();
+  refreshTray();
+}
+
+function hideOverlay() {
+  if (!overlayVisible()) return;
+  overlay.hide();
+  syncPointerWatch();
+  registerShortcuts();
+  refreshTray();
+}
+
+// Moves the bar itself by a step, keeping it on its screen.
+function moveOverlay(dx, dy) {
+  if (!overlayVisible() || !barAt) return;
+  const area = displayOfBar(barAt.x, barAt.y).workArea;
+  barAt = {
+    x: clamp(barAt.x + dx, area.x - PAD, area.x + area.width - WIN_W + PAD),
+    y: clamp(barAt.y + dy, area.y - PAD, area.y + area.height - MIN_H + PAD),
+  };
+  settleBar();
+}
+
+function openSettings(page = 'general') {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.show();
+    settingsWin.focus();
+    settingsWin.webContents.send('command', { name: 'showPage', page });
+    return;
+  }
+  settingsWin = new BrowserWindow({
+    width: 940,
+    height: 680,
+    minWidth: 780,
+    minHeight: 540,
+    title: `${defaults.APP_NAME} Settings`,
+    backgroundColor: '#14111a',
+    titleBarStyle: isMac ? 'hiddenInset' : 'default',
+    acceptFirstMouse: true,
+    show: false,
+    webPreferences: webPreferences(),
+  });
+  lockDown(settingsWin);
+  settingsWin.setMenuBarVisibility(false);
+  settingsWin.loadFile(path.join(RENDERER, 'settings.html'), { hash: page });
+  settingsWin.once('ready-to-show', () => settingsWin && settingsWin.show());
+  settingsWin.on('closed', () => {
+    settingsWin = null;
+  });
+  applyCapturePrivacy();
+}
+
+function allWindows() {
+  return [overlay, settingsWin].filter((w) => w && !w.isDestroyed());
+}
+
+// "Hide from screen sharing": windows are left out of screen capture, and the
+// Dock and menu bar icons go away so nothing shows on a shared screen.
+function applyCapturePrivacy() {
+  const hide = Boolean(store.getSettings().hideFromCapture);
+  for (const win of allWindows()) win.setContentProtection(hide);
+  if (isMac && app.dock) {
+    if (hide) app.dock.hide();
+    else app.dock.show().catch(() => {});
+  }
+  if (hide) destroyTray();
+  else ensureTray();
+}
+
+// ---- menu bar icon -----------------------------------------------------------
+
+function ensureTray() {
+  if (tray || process.env.KOODE_NO_TRAY) return;
+  try {
+    const icon = nativeImage.createFromPath(path.join(ASSETS, 'trayTemplate.png'));
+    icon.setTemplateImage(true);
+    tray = new Tray(icon);
+    tray.setToolTip(defaults.APP_NAME);
+    refreshTray();
+  } catch {
+    tray = null;
+  }
+}
+
+function destroyTray() {
+  if (tray) tray.destroy();
+  tray = null;
+}
+
+function refreshTray() {
+  if (!tray) return;
+  const state = engine.sessionSnapshot().state;
+  const listening = state === 'listening' || state === 'paused';
+  tray.setContextMenu(Menu.buildFromTemplate([
+    {
+      label: listening ? 'Stop Listening' : 'Start Listening',
+      click: () => runCommand('toggleSession'),
+    },
+    {
+      label: overlayVisible() ? 'Hide Koode' : 'Show Koode',
+      click: () => runCommand('toggleOverlay'),
+    },
+    {
+      label: 'Hide from Screen Sharing',
+      type: 'checkbox',
+      checked: Boolean(store.getSettings().hideFromCapture),
+      click: (item) => updateSettings({ hideFromCapture: item.checked }),
+    },
+    { type: 'separator' },
+    { label: 'History', click: () => { showOverlay(); sendCommand('showHistory'); } },
+    { label: 'Settings…', click: () => openSettings('general') },
+    { type: 'separator' },
+    { label: 'Quit Koode', click: () => app.quit() },
+  ]));
+}
+
+function buildAppMenu() {
+  const template = [
+    ...(isMac ? [{
+      label: defaults.APP_NAME,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { label: 'Settings…', click: () => openSettings('general') },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    }] : []),
+    { role: 'editMenu' },
+    { label: 'Window', submenu: [{ role: 'close' }, { role: 'minimize' }] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+// ---- shortcuts ---------------------------------------------------------------
+
+function sendCommand(name, extra = {}) {
+  if (overlay && !overlay.isDestroyed()) overlay.webContents.send('command', { name, ...extra });
+}
+
+function runCommand(id) {
+  switch (id) {
+    case 'toggleOverlay':
+      if (overlayVisible()) hideOverlay();
+      else showOverlay();
+      break;
+    case 'assist':
+      showOverlay({ focus: false });
+      sendCommand('assist');
+      break;
+    case 'toggleSession':
+      if (!overlayVisible()) showOverlay({ focus: false });
+      sendCommand('toggleSession');
+      break;
+    case 'newChat':
+      sendCommand('newChat');
+      break;
+    case 'openSettings':
+      openSettings('general');
+      break;
+    case 'moveUp': moveOverlay(0, -MOVE_STEP); break;
+    case 'moveDown': moveOverlay(0, MOVE_STEP); break;
+    case 'moveLeft': moveOverlay(-MOVE_STEP, 0); break;
+    case 'moveRight': moveOverlay(MOVE_STEP, 0); break;
+    case 'scrollUp': sendCommand('scroll', { direction: -1 }); break;
+    case 'scrollDown': sendCommand('scroll', { direction: 1 }); break;
+    default:
+  }
+}
+
+function registerShortcuts() {
+  globalShortcut.unregisterAll();
+  shortcutFailures = [];
+  const visible = overlayVisible();
+  for (const shortcut of defaults.mergedShortcuts(store.getSettings().shortcuts)) {
+    if (!shortcut.accel || shortcut.scope === 'focused') continue;
+    if (shortcut.scope === 'visible' && !visible) continue;
+    let ok = false;
+    try {
+      ok = globalShortcut.register(shortcut.accel, () => runCommand(shortcut.id));
+    } catch {
+      ok = false;
+    }
+    if (!ok) shortcutFailures.push(shortcut.id);
+  }
+}
+
+// ---- state shared with the pages ---------------------------------------------
+
+function publicState() {
+  const settings = store.getSettings();
+  return {
+    app: {
+      name: defaults.APP_NAME,
+      version: APP_VERSION,
+      platform: process.platform,
+      dataDir: store.baseDir,
+      packaged: app.isPackaged,
+      keysEncrypted: Boolean(store.cipher.encrypt),
+      keysLocked: store.keysLocked(),
+      // Where panels open from the bar and how tall the bar's page may get
+      // there (see placement.js).
+      overlay: { up: place.up, max: barBox + place.room },
+    },
+    settings,
+    keys: store.hasKeys(),
+    modes: store.listModes(),
+    shortcuts: defaults.mergedShortcuts(settings.shortcuts).map((s) => ({
+      ...s,
+      failed: shortcutFailures.includes(s.id),
+    })),
+    options: {
+      models: defaults.MODELS,
+      transcriptionLanguages: defaults.TRANSCRIPTION_LANGUAGES,
+      outputLanguages: defaults.OUTPUT_LANGUAGES,
+      supportedFiles: SUPPORTED,
+    },
+  };
+}
+
+function broadcastState() {
+  const state = publicState();
+  for (const win of allWindows()) win.webContents.send('state', state);
+  refreshTray();
+}
+
+const SETTING_KEYS = new Set([
+  'userName', 'model', 'transcriptionLanguage', 'outputLanguage', 'useScreen', 'hideFromCapture',
+  'openAtLogin', 'captureSystemAudio', 'micDeviceId', 'autoSummary', 'repairScript', 'panelOpacity',
+]);
+
+function updateSettings(patch) {
+  const clean = {};
+  for (const [key, value] of Object.entries(patch || {})) {
+    if (SETTING_KEYS.has(key)) clean[key] = value;
+  }
+  if ('panelOpacity' in clean) {
+    const value = Number(clean.panelOpacity);
+    clean.panelOpacity = Number.isFinite(value) ? Math.min(1, Math.max(0.3, Math.round(value * 100) / 100)) : 0.62;
+  }
+  store.setSettings(clean);
+  if ('hideFromCapture' in clean) applyCapturePrivacy();
+  if ('openAtLogin' in clean && app.isPackaged) {
+    app.setLoginItemSettings({ openAtLogin: Boolean(clean.openAtLogin) });
+  }
+  broadcastState();
+  return publicState();
+}
+
+function sessionMarkdown(record) {
+  const date = new Date(record.startedAt);
+  const lines = [
+    `# ${record.title || 'Untitled session'}`,
+    '',
+    `- Date: ${date.toLocaleString()}`,
+    `- Length: ${formatClock(record.durationSec || 0)}`,
+    record.modeName ? `- Mode: ${record.modeName}` : null,
+    '',
+  ].filter((l) => l !== null);
+  if (record.summary) lines.push('## Summary', '', record.summary, '');
+  if ((record.chat || []).length) {
+    lines.push('## Questions asked during the call', '');
+    for (const turn of record.chat) {
+      lines.push(`**${turn.question || 'Assist'}**`, '', turn.text, '');
+    }
+  }
+  lines.push('## Transcript', '');
+  const names = { me: 'Me', them: 'Them', call: 'Call' };
+  for (const line of record.transcript || []) {
+    lines.push(`- [${formatClock(line.t)}] **${names[line.speaker] || 'Call'}:** ${line.text}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+// ---- IPC ---------------------------------------------------------------------
+
+function registerIpc() {
+  const handle = (channel, fn) => ipcMain.handle(channel, (_event, ...args) => fn(...args));
+
+  handle('state:get', () => ({ ...publicState(), engine: engine.getState() }));
+  handle('settings:set', (patch) => updateSettings(patch));
+
+  handle('keys:set', (patch) => {
+    store.setKeys(patch || {});
+    broadcastState();
+    return store.hasKeys();
+  });
+  handle('keys:test', async (name) => {
+    const keys = store.getKeys();
+    try {
+      if (name === 'anthropic') {
+        if (!keys.anthropic) return { ok: false, message: 'No key saved yet.' };
+        await testAnthropicKey({ apiKey: keys.anthropic, model: store.getSettings().model });
+      } else {
+        if (!keys.elevenlabs) return { ok: false, message: 'No key saved yet.' };
+        await testElevenLabsKey({ apiKey: keys.elevenlabs });
+      }
+      return { ok: true, message: 'Key works.' };
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
+  });
+
+  handle('modes:save', (mode) => {
+    const saved = store.saveMode(mode || {});
+    broadcastState();
+    return saved;
+  });
+  handle('modes:delete', (id) => {
+    const ok = store.deleteMode(id);
+    broadcastState();
+    return ok;
+  });
+  handle('modes:activate', (id) => {
+    if (!store.getMode(id)) return false;
+    store.setSettings({ activeModeId: id, focusFileId: null });
+    broadcastState();
+    return true;
+  });
+  handle('modes:focus', (fileId) => {
+    store.setSettings({ focusFileId: fileId || null });
+    broadcastState();
+    return true;
+  });
+  handle('modes:addFiles', async (modeId, givenPaths) => {
+    // Paths are chosen in the system file dialog; the test driver may pass them directly.
+    let paths = process.env.KOODE_TEST_HOOK && Array.isArray(givenPaths) ? givenPaths : null;
+    if (!paths) {
+      const result = await dialog.showOpenDialog(settingsWin || overlay, {
+        title: 'Add reference files',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: 'Documents and text', extensions: SUPPORTED },
+          { name: 'All files', extensions: ['*'] },
+        ],
+      });
+      if (result.canceled) return { added: [], errors: [] };
+      paths = result.filePaths;
+    }
+    const added = [];
+    const errors = [];
+    for (const filePath of paths) {
+      try {
+        const file = await extractFile(filePath);
+        added.push(store.addModeFile(modeId, file));
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
+    broadcastState();
+    return { added, errors };
+  });
+  handle('modes:removeFile', (modeId, fileId) => {
+    const ok = store.removeModeFile(modeId, fileId);
+    broadcastState();
+    return ok;
+  });
+
+  handle('ask', (payload) => {
+    engine.ask(payload || {}).catch(() => {});
+    return true;
+  });
+  handle('ask:cancel', () => engine.cancel());
+  handle('chat:new', () => engine.newChat());
+  handle('turn:screenshot', (id) => engine.getScreenshot(id));
+
+  handle('session:start', async (options) => {
+    diag('permissions', { when: 'listen', ...permissionStatus() });
+    if (isMac) {
+      const allowed = await systemPreferences.askForMediaAccess('microphone').catch(() => false);
+      diag('permissions', { when: 'after-mic-ask', allowed, ...permissionStatus() });
+      if (!allowed) {
+        engine.send({
+          type: 'notice',
+          level: 'error',
+          message: 'Koode cannot use the microphone. Allow it under System Settings › Privacy & Security › Microphone.',
+          action: 'permission:mic',
+        });
+        return { ok: false, reason: 'no_mic' };
+      }
+    }
+    return engine.startSession(options || {});
+  });
+  handle('session:pause', () => engine.pauseSession());
+  handle('session:resume', () => engine.resumeSession());
+  handle('session:stop', () => engine.stopSession());
+  ipcMain.on('audio', (_event, source, chunk) => {
+    if (source !== 'me' && source !== 'them') return;
+    engine.onAudio(source, Buffer.from(chunk));
+  });
+  ipcMain.on('audio:system-unavailable', () => engine.systemAudioUnavailable());
+  // Technical notes from the pages (audio set-up, levels). Kept small and flat.
+  ipcMain.on('diag', (_event, name, data) => {
+    const flat = {};
+    if (data && typeof data === 'object') {
+      for (const [key, value] of Object.entries(data).slice(0, 16)) {
+        if (typeof value === 'string') flat[key] = value.slice(0, 200);
+        else if (typeof value === 'number' || typeof value === 'boolean' || value === null) flat[key] = value;
+        else {
+          const json = JSON.stringify(value) || '';
+          flat[key] = json.length <= 300 ? JSON.parse(json || 'null') : json.slice(0, 300);
+        }
+      }
+    }
+    diag(`ui:${String(name).slice(0, 40)}`, flat);
+  });
+
+  handle('history:list', (query) => store.listSessions(query || {}));
+  handle('history:get', (id) => engine.healNotes(store.getSession(id)));
+  handle('history:trash', (id) => store.trashSession(id));
+  handle('history:summarise', (id) => engine.summarise(id));
+  handle('history:export', async (id) => {
+    const record = store.getSession(id);
+    if (!record) return { ok: false };
+    const safe = (record.title || 'session').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'session';
+    const result = await dialog.showSaveDialog(overlay, {
+      title: 'Export session',
+      defaultPath: `${safe}.md`,
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false };
+    fs.writeFileSync(result.filePath, sessionMarkdown(record), 'utf8');
+    return { ok: true, path: result.filePath };
+  });
+
+  ipcMain.on('overlay:height', (_event, height, barHeight) => setOverlayHeight(Number(height) || MIN_H, Number(barHeight) || 0));
+  // The pointer came onto the bar or a panel: take the mouse now. It left them:
+  // look where it is.
+  ipcMain.on('overlay:pointer', (_event, onSurface) => {
+    if (onSurface) setPassing(false);
+    else checkPointer();
+  });
+  ipcMain.on('overlay:drag', (_event, phase) => {
+    if (phase === 'start' || phase === 'move' || phase === 'end') dragBar(phase);
+  });
+  ipcMain.on('overlay:hide', () => hideOverlay());
+  ipcMain.on('overlay:blur', () => {
+    if (overlay && !overlay.isDestroyed()) overlay.blur();
+  });
+  ipcMain.on('settings:open', (_event, page) => openSettings(typeof page === 'string' ? page : 'general'));
+
+  handle('shortcuts:set', ({ id, accel }) => {
+    const known = defaults.SHORTCUTS.find((s) => s.id === id);
+    if (!known) return publicState();
+    const overrides = { ...(store.getSettings().shortcuts || {}) };
+    if (accel === undefined) delete overrides[id]; // back to the default
+    else overrides[id] = accel || ''; // '' clears the shortcut
+    store.setSettings({ shortcuts: overrides });
+    registerShortcuts();
+    broadcastState();
+    return publicState();
+  });
+
+  handle('clipboard:write', (text) => {
+    clipboard.writeText(String(text || ''));
+    return true;
+  });
+  handle('open:external', (url) => {
+    if (typeof url === 'string' && /^https:\/\//i.test(url)) shell.openExternal(url);
+    return true;
+  });
+  handle('permission:open', (kind) => {
+    if (!isMac) return false;
+    const pane = kind === 'mic' ? 'Privacy_Microphone' : 'Privacy_ScreenCapture';
+    shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+    return true;
+  });
+  handle('data:open', () => shell.openPath(store.baseDir));
+  handle('app:quit', () => app.quit());
+}
+
+// ---- lifecycle ---------------------------------------------------------------
+
+app.on('second-instance', () => showOverlay());
+app.on('activate', () => {
+  // Dock icon clicked: bring the bar back unless a Koode window is already up.
+  const settingsOpen = settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible();
+  if (store && !overlayVisible() && !settingsOpen) showOverlay();
+});
+app.on('window-all-closed', () => { /* keep running in the menu bar */ });
+app.on('before-quit', () => {
+  quitting = true;
+  if (engine && engine.session) engine._saveNow();
+});
+app.on('will-quit', () => globalShortcut.unregisterAll());
+
+app.whenReady().then(() => {
+  const cipher = safeStorage.isEncryptionAvailable()
+    ? { encrypt: (text) => safeStorage.encryptString(text), decrypt: (buffer) => safeStorage.decryptString(buffer) }
+    : {};
+  store = new Store(path.join(app.getPath('userData'), 'data'), cipher);
+  diag('app:start', {
+    version: APP_VERSION,
+    electron: process.versions.electron,
+    platform: process.platform,
+    arch: process.arch,
+    os: os.release(),
+    packaged: app.isPackaged,
+    keysEncrypted: Boolean(cipher.encrypt),
+    keys: store.hasKeys(),
+    keysLocked: store.keysLocked(),
+    ...permissionStatus(),
+  });
+
+  engine = new Engine({
+    store,
+    streamMessage,
+    SttStream,
+    log: diag,
+    captureScreen: async () => {
+      try {
+        const shot = await captureScreen({
+          windows: allWindows(),
+          keepHidden: Boolean(store.getSettings().hideFromCapture),
+        });
+        diag('screenshot', { ok: true, width: shot.width, height: shot.height, bytes: Math.round(shot.data.length * 0.75) });
+        return shot;
+      } catch (error) {
+        diag('screenshot', { ok: false, message: String((error && error.message) || error).slice(0, 200), ...permissionStatus() });
+        throw error;
+      }
+    },
+  });
+  try {
+    engine.healSavedNotes();
+  } catch (error) {
+    diag('summary:heal-error', { message: String((error && error.message) || error).slice(0, 200) });
+  }
+  engine.on('event', (event) => {
+    if (overlay && !overlay.isDestroyed()) overlay.webContents.send('engine', event);
+    if (event.type === 'session:state') refreshTray();
+    if (event.type === 'notice') diag('notice', { level: event.level, message: event.message, action: event.action || null });
+  });
+
+  // Only Koode's own pages run here; they may use the microphone and screen audio.
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback(['media', 'display-capture', 'clipboard-sanitized-write'].includes(permission));
+  });
+  session.defaultSession.setPermissionCheckHandler((_wc, permission) => (
+    ['media', 'display-capture', 'clipboard-sanitized-write'].includes(permission)
+  ));
+  // getDisplayMedia() in the bar is answered here: the main screen plus the
+  // computer's own sound ("loopback"), which is how the other side is heard.
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+      .then((sources) => {
+        if (!sources.length) callback(null);
+        else callback({ video: sources[0], audio: 'loopback' });
+      })
+      .catch(() => callback(null));
+  });
+
+  buildAppMenu();
+  registerIpc();
+  createOverlay();
+  registerShortcuts();
+
+  if (process.env.KOODE_TEST_HOOK) {
+    // Test driver: gets the internals and exercises the app.
+    require(process.env.KOODE_TEST_HOOK)({
+      app, store, engine, openSettings, showOverlay, hideOverlay, runCommand,
+      getOverlay: () => overlay,
+      getPlacement: () => ({ ...place, barAt: { ...barAt }, passing, watching: Boolean(pointerTimer) }),
+      getSettingsWindow: () => settingsWin,
+      isQuitting: () => quitting,
+    });
+  }
+});

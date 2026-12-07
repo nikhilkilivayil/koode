@@ -1,0 +1,984 @@
+/* The floating bar and the panel that opens under it. */
+
+/* See-through surfaces. Koode is used on top of a call: the people on the call
+   must stay visible under the text. So nothing here paints a solid background.
+   The bar and the panels are a dark veil over whatever is on screen, and the
+   pieces inside them (bubbles, rows, chips) are light films on that veil.
+   --see is how solid the veil is, from 0.3 to 1; Settings changes it. */
+:root {
+  --see: 0.62;
+  --veil: rgba(15, 12, 20, var(--see));
+  --veil-firm: rgba(22, 18, 30, calc(var(--see) * 0.5 + 0.48)); /* notices: a little more solid */
+  --ink-950: rgba(0, 0, 0, 0.3); /* sunk parts: the ask field, filters, code */
+  --ink-900: var(--veil);
+  --ink-850: rgba(255, 255, 255, 0.05); /* quiet strips */
+  --ink-800: rgba(255, 255, 255, 0.075); /* tiles */
+  --ink-700: rgba(255, 255, 255, 0.12); /* raised, hover */
+  --ink-600: rgba(255, 255, 255, 0.18);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.17);
+  --muted: #cfc9d9; /* lighter than in Settings: these sit on moving pictures */
+  --faint: #a8a2b6;
+  --lamp-soft: rgba(242, 165, 65, 0.2);
+  /* Keeps letters readable when something bright passes underneath. The box
+     shadows of the bar and panels are kept small on purpose: the window has a
+     14px clear margin, and a larger shadow would be cut off in a hard line. */
+  --ink-shadow: 0 0 3px rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 1px rgba(0, 0, 0, 0.7);
+}
+
+html,
+body {
+  background: transparent;
+  overflow: hidden;
+}
+
+.bar,
+.panel,
+.notice {
+  text-shadow: var(--ink-shadow);
+}
+
+/* Icons get the same help as letters. */
+.bar svg,
+.panel svg,
+.notice svg {
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.7));
+}
+
+/* Dark letters on a bright fill need no shadow. */
+.listen,
+.send.ready,
+.rec .stopbtn {
+  text-shadow: none;
+}
+
+.listen svg,
+.send.ready svg,
+.rec .stopbtn svg {
+  filter: none;
+}
+
+/* The bar, then notices, then one panel. The page is never taller than
+   --win-max (set from where the bar is on the screen): the panel gives way and
+   scrolls inside, so nothing runs off the bottom of the screen. */
+#root {
+  width: 788px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  max-height: var(--win-max, none);
+}
+
+#root > * {
+  flex: none;
+}
+
+#root > .panel {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+/* Bar low on the screen: panels open over it instead. The window is then taller
+   than what it shows and the page hangs from its bottom edge, so the bar stays
+   exactly where it is while things open and grow above it. */
+#root.up {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  flex-direction: column-reverse;
+}
+
+#root.up > .panel,
+#root.up .notice {
+  margin-top: 0;
+  margin-bottom: 8px;
+}
+
+/* ---- bar ---- */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 8px 10px 8px 6px;
+  border-radius: 20px;
+  background: var(--veil);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 5px 12px -5px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* The bar is dragged by its mark or by any empty part of it; overlay.js and the
+   main process move it (see dragBar in main.js for why macOS is not asked to). */
+.grip {
+  width: 34px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  cursor: grab;
+}
+
+.bar.dragging,
+.bar.dragging .grip {
+  cursor: grabbing;
+}
+
+.ask {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 40px;
+  padding: 4px;
+  background: var(--ink-950);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  transition: border-color 0.12s;
+}
+
+.ask:focus-within {
+  border-color: var(--lamp-line);
+}
+
+.ask textarea {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  max-height: 84px;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  padding: 5px 4px;
+  font-size: 14px;
+  line-height: 20px;
+  user-select: text;
+  cursor: text;
+}
+
+.ask textarea::placeholder {
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--faint);
+  transition: background 0.12s, color 0.12s;
+}
+
+.mini:hover {
+  background: var(--ink-700);
+  color: var(--text);
+}
+
+.mini[aria-pressed="true"] {
+  color: var(--lamp);
+  background: var(--lamp-soft);
+}
+
+.send {
+  background: var(--ink-700);
+  color: var(--muted);
+}
+
+.send.ready {
+  background: var(--lamp);
+  color: var(--lamp-ink);
+}
+
+.send.busy {
+  background: var(--ember-soft);
+  color: var(--ember);
+}
+
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  max-width: 148px;
+  padding: 0 7px 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  transition: background 0.12s;
+}
+
+.chip:hover,
+.chip.open {
+  background: var(--ink-700);
+}
+
+.chip .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip .pin {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--lamp);
+}
+
+.chip .icon {
+  color: var(--faint);
+}
+
+.listen {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px 0 10px;
+  border-radius: 999px;
+  background: var(--lamp);
+  color: var(--lamp-ink);
+  font-size: 12.5px;
+  font-weight: 680;
+  transition: background 0.12s;
+}
+
+.listen:hover {
+  background: var(--lamp-strong);
+}
+
+.rec {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 3px 0 10px;
+  border-radius: 999px;
+  background: var(--ember-soft);
+  border: 1px solid rgba(255, 107, 94, 0.35);
+}
+
+.rec .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ember);
+  transform: scale(var(--level, 1));
+  transition: transform 0.12s;
+}
+
+.rec.paused .dot {
+  background: var(--faint);
+}
+
+.rec time {
+  min-width: 38px;
+  margin: 0 4px 0 6px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.rec button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--text);
+}
+
+.rec button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.rec .stopbtn {
+  background: var(--ember);
+  color: #2a0906;
+}
+
+.rec .stopbtn:hover {
+  background: #ff8377;
+}
+
+.tool {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--muted);
+  transition: background 0.12s, color 0.12s;
+}
+
+.tool:hover,
+.tool.open {
+  background: var(--ink-700);
+  color: var(--text);
+}
+
+.tool[aria-pressed="true"] {
+  color: var(--lamp);
+}
+
+/* ---- notice ---- */
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 9px 10px 9px 14px;
+  border-radius: 14px;
+  background: var(--veil-firm);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 5px 12px -5px rgba(0, 0, 0, 0.5);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.notice.warn {
+  border-color: var(--lamp-line);
+}
+
+.notice.error {
+  border-color: rgba(255, 107, 94, 0.5);
+}
+
+.notice .msg {
+  flex: 1;
+  user-select: text;
+}
+
+.notice .act {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--ink-700);
+  font-weight: 600;
+}
+
+.notice .act:hover {
+  background: var(--ink-600);
+}
+
+/* ---- panel ---- */
+
+.panel {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  max-height: 540px;
+  border-radius: 18px;
+  background: var(--ink-900);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 5px 12px -5px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+.foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.foot .group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.linkbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.linkbtn:hover {
+  background: var(--ink-700);
+  color: var(--text);
+}
+
+.linkbtn:disabled {
+  opacity: 0.6;
+  background: none;
+  color: var(--muted);
+}
+
+.linkbtn.danger:hover {
+  color: var(--ember);
+}
+
+.linkbtn.accent {
+  color: var(--lamp);
+}
+
+.hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+}
+
+/* ---- chat ---- */
+
+.caption {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  background: var(--ink-850);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.caption .said {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.caption .said.live {
+  color: var(--text);
+}
+
+.who {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 720;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.who.me {
+  color: var(--lamp);
+  background: var(--lamp-soft);
+}
+
+.who.them {
+  color: var(--sky);
+  background: var(--sky-soft);
+}
+
+.who.call {
+  color: var(--muted);
+  background: var(--ink-700);
+}
+
+.turn {
+  margin-bottom: 18px;
+}
+
+.turn:last-child {
+  margin-bottom: 2px;
+}
+
+.q {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.q .bubble {
+  max-width: 82%;
+  padding: 7px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--ink-700);
+  font-size: 13.5px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.q .bubble.assist {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lamp);
+  background: var(--lamp-soft);
+  font-weight: 620;
+}
+
+.shot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.shot:hover {
+  color: var(--text);
+  background: var(--ink-700);
+}
+
+.shot-preview {
+  max-width: 300px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  display: block;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.status .pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lamp);
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.err {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--ember-soft);
+  border: 1px solid rgba(255, 107, 94, 0.3);
+  color: #ffc4bd;
+  font-size: 13px;
+  user-select: text;
+}
+
+.a-tools {
+  display: flex;
+  gap: 2px;
+  margin: 6px 0 0 -6px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+/* Earlier answers keep their tools (shown on hover) without a tall empty row. */
+.turn:not(:last-child) {
+  margin-bottom: 6px;
+}
+
+.turn:not(:last-child) .a-tools {
+  margin-top: 0;
+}
+
+.turn:hover .a-tools,
+.turn:last-child .a-tools {
+  opacity: 1;
+}
+
+/* ---- transcript ---- */
+
+.t-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px 4px 16px;
+}
+
+.label {
+  font-size: 10.5px;
+  font-weight: 680;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.tl {
+  display: grid;
+  grid-template-columns: 42px 48px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 5px 0;
+}
+
+.tl time {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl .who {
+  justify-self: start;
+}
+
+.tl .text {
+  font-size: 13.5px;
+  user-select: text;
+  cursor: text;
+  overflow-wrap: anywhere;
+}
+
+.tl.partial .text {
+  color: var(--muted);
+}
+
+/* ---- history ---- */
+
+.groupname {
+  padding: 12px 18px 5px;
+  font-size: 10.5px;
+  font-weight: 680;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+
+.row.sel {
+  background: var(--ink-700);
+}
+
+.row:hover:not(.sel) {
+  background: var(--ink-800);
+}
+
+.row .ico {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--ink-800);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.row.sel .ico {
+  background: var(--ink-600);
+}
+
+.row .title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 560;
+}
+
+.row .meta {
+  flex: none;
+  font-size: 12px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.row .del {
+  display: none;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--faint);
+}
+
+.row:hover .del,
+.row.sel .del {
+  display: grid;
+}
+
+.row .del:hover {
+  color: var(--ember);
+  background: var(--ember-soft);
+}
+
+.badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ink-800);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  padding: 30px 24px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.empty strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text);
+  font-weight: 620;
+}
+
+/* Under the notes of a saved session: have them written again. */
+.again {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.again .why {
+  flex: 1 1 260px;
+}
+
+.more {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 6px 8px 0;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--ink-800);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+
+.more:hover {
+  background: var(--ink-700);
+  color: var(--text);
+}
+
+/* ---- session detail ---- */
+
+.d-head {
+  flex: none;
+  padding: 16px 18px 12px;
+}
+
+.d-title {
+  font-size: 19px;
+  font-weight: 690;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  user-select: text;
+}
+
+.d-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tab {
+  padding: 7px 10px 8px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 580;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.on {
+  color: var(--text);
+  border-bottom-color: var(--lamp);
+}
+
+.qa {
+  margin-bottom: 14px;
+}
+
+.qa .ask-line {
+  margin-bottom: 4px;
+  color: var(--lamp);
+  font-weight: 620;
+  font-size: 12.5px;
+}
+
+/* ---- modes ---- */
+
+.cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 236px 1fr;
+}
+
+.col {
+  min-height: 0;
+  max-height: 440px;
+  overflow-y: auto;
+  padding: 6px 8px 10px;
+}
+
+.col + .col {
+  border-left: 1px solid var(--line);
+}
+
+.col .label {
+  padding: 8px 10px 6px;
+}
+
+.opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--muted);
+}
+
+.opt:hover {
+  background: var(--ink-700);
+  color: var(--text);
+}
+
+.opt.on {
+  color: var(--text);
+  font-weight: 580;
+}
+
+.opt .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.opt .count {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.opt .tick {
+  flex: none;
+  color: var(--lamp);
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 4px 6px;
+  padding: 6px 9px;
+  background: var(--ink-950);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--faint);
+}
+
+.filter:focus-within {
+  border-color: var(--lamp-line);
+}
+
+.filter input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  user-select: text;
+  cursor: text;
+}
+
+.filter input::placeholder {
+  color: var(--faint);
+}
+
+.note {
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Words to say: on a see-through panel the amber wash alone is too thin. */
+.md blockquote {
+  background: linear-gradient(var(--lamp-soft), var(--lamp-soft)), rgba(0, 0, 0, 0.32);
+}

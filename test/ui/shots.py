@@ -1,0 +1,280 @@
+# Opens the pages in headless Chromium with the mock bridge, drives the main
+# flows, checks them, and saves screenshots for a visual review.
+import json, pathlib, sys
+from playwright.sync_api import sync_playwright
+
+root = pathlib.Path(__file__).resolve().parents[2]
+out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots')
+out.mkdir(parents=True, exist_ok=True)
+mock = (root / 'test/ui/mock-api.js').read_text()
+overlay = (root / 'src/renderer/overlay.html').as_uri()
+settings = (root / 'src/renderer/settings.html').as_uri()
+problems = []
+
+def watch(page):
+    page.on('console', lambda m: problems.append(f'console {m.type}: {m.text}') if m.type in ('error', 'warning') and 'ScriptProcessorNode is deprecated' not in m.text else None)
+    page.on('pageerror', lambda e: problems.append(f'pageerror: {e}'))
+
+def shot(page, name):
+    page.wait_for_timeout(120)
+    page.screenshot(path=str(out / f'{name}.png'))
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'])
+    ctx = browser.new_context(viewport={'width': 800, 'height': 700}, device_scale_factor=2, color_scheme='dark')
+    ctx.grant_permissions(['microphone'])
+    page = ctx.new_page()
+    watch(page)
+    page.add_init_script(mock)
+    # A stand-in for what sits behind the bar in real use: a video call with
+    # bright tiles, faces and text. The bar and panels must stay readable on it.
+    backdrop = """<svg xmlns='http://www.w3.org/2000/svg' width='800' height='700'>
+      <rect width='800' height='700' fill='#202124'/>
+      <rect x='8' y='8' width='388' height='338' rx='10' fill='#c8d6e5'/><circle cx='202' cy='150' r='70' fill='#e8b48c'/><rect x='112' y='230' width='180' height='116' rx='40' fill='#3d6fb4'/>
+      <rect x='404' y='8' width='388' height='338' rx='10' fill='#f5e6c8'/><circle cx='598' cy='150' r='70' fill='#b97a56'/><rect x='508' y='230' width='180' height='116' rx='40' fill='#c0392b'/>
+      <rect x='8' y='354' width='388' height='338' rx='10' fill='#ffffff'/><text x='40' y='420' font-family='Arial' font-size='26' fill='#111'>Quarterly plan: three</text><text x='40' y='460' font-family='Arial' font-size='26' fill='#111'>hires, two launches</text><rect x='40' y='500' width='300' height='20' fill='#2ecc71'/><rect x='40' y='540' width='220' height='20' fill='#e67e22'/>
+      <rect x='404' y='354' width='388' height='338' rx='10' fill='#2c3e50'/><circle cx='598' cy='500' r='70' fill='#f1c9a5'/><rect x='508' y='580' width='180' height='112' rx='40' fill='#8e44ad'/>
+    </svg>"""
+    import urllib.parse
+    backdrop_css = "url(\"data:image/svg+xml," + urllib.parse.quote(' '.join(backdrop.split())) + "\") top left / 800px 700px no-repeat #202124"
+    page.add_init_script("document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.background = " + json.dumps(backdrop_css) + "; });")
+    page.goto(overlay)
+    page.wait_for_selector('.bar')
+    assert 'keyboard shortcut is in use by another app' in page.locator('.notice .msg').inner_text()
+    assert page.locator('.notice .act').inner_text() == 'See shortcuts'
+    shot(page, '00-shortcut-warning')
+    page.click('.notice .tool')
+    assert page.locator('.notice').count() == 0
+    shot(page, '01-bar')
+    # dragging: pressing on the mark starts a drag, moving reports it, letting go ends it
+    grip = page.locator('.grip').bounding_box()
+    page.mouse.move(grip['x'] + grip['width'] / 2, grip['y'] + grip['height'] / 2)
+    page.mouse.down()
+    page.mouse.move(grip['x'] + 60, grip['y'] + 90)
+    assert page.locator('.bar.dragging').count() == 1
+    page.mouse.up()
+    drags = [c[1] for c in page.evaluate('window.__calls') if c[0] == 'send:overlay:drag']
+    assert drags[0] == 'start' and 'move' in drags and drags[-1] == 'end', drags
+    assert page.locator('.bar.dragging').count() == 0
+    page.evaluate('window.__calls.length = 0')
+    page.click('.tool >> nth=1')  # a button on the bar is not a drag handle
+    assert not [c for c in page.evaluate('window.__calls') if c[0] == 'send:overlay:drag']
+    page.keyboard.press('Escape')
+    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--see').trim()") == '0.62'
+    page.evaluate("() => { __state.settings.panelOpacity = 0.4; __emit('state', __state); }")
+    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--see').trim()") == '0.4'
+    shot(page, '01b-bar-more-see-through')
+    page.evaluate("() => { __state.settings.panelOpacity = 0.62; __emit('state', __state); }")
+    assert page.locator('textarea').get_attribute('placeholder') == 'Ask about your screen'
+    assert page.locator('.chip .name').inner_text() == 'Board recruitment'
+    assert 'null' not in page.locator('.chip').inner_text()
+
+    # ask a question -> streaming answer
+    page.fill('textarea', 'What should I say about the fee?')
+    page.keyboard.press('Enter')
+    calls = page.evaluate('window.__calls')
+    assert ['ask', {'text': 'What should I say about the fee?', 'useScreen': True}] in calls, calls
+    page.evaluate("""() => {
+      __emit('engine', { type: 'turn:start', turn: { id: 't1', kind: 'ask', question: 'What should I say about the fee?', text: '', error: '', hasScreenshot: false, done: false }, status: 'Looking at the screen…' });
+      __emit('engine', { type: 'turn:status', id: 't1', hasScreenshot: true, status: 'Thinking…' });
+    }""")
+    shot(page, '02-thinking')
+    assert page.locator('.send.busy').count() == 1
+    answer = "> Our fee is **12 percent** of the deal value, paid only when a deal closes.\\n\\nThen add:\\n- No retainer before the first acquisition\\n- The board reviews fees every year\\n\\nThe script does not give a number for travel costs."
+    page.evaluate("(a) => { __emit('engine', { type: 'turn:delta', id: 't1', text: a.slice(0, 40) }); __emit('engine', { type: 'turn:done', id: 't1', text: a }); }", answer.replace('\\n', '\n'))
+    page.click('.shot')
+    page.wait_for_selector('.shot-preview')
+    shot(page, '03-answer')
+    assert page.locator('.md blockquote').count() == 1
+    assert page.locator('.md li').count() == 2
+    assert page.locator('.send.busy').count() == 0
+
+    # error turn
+    page.evaluate("""() => {
+      __emit('engine', { type: 'turn:start', turn: { id: 't2', kind: 'ask', question: 'And travel?', text: '', error: '', hasScreenshot: false, done: false }, status: 'Thinking…' });
+      __emit('engine', { type: 'turn:error', id: 't2', message: 'The Anthropic API key was rejected. Check it in Settings › AI & keys.' });
+    }""")
+    shot(page, '04-error')
+    assert page.locator('.err').count() == 1
+
+    # Esc closes the panel, then start a session
+    page.keyboard.press('Escape')
+    assert page.locator('.panel').is_hidden()
+    page.evaluate("__emit('engine', { type: 'chat:reset' })")
+    page.click('.listen')
+    page.wait_for_selector('.rec')
+    page.wait_for_timeout(1600)
+    audio = page.evaluate('window.__audio')
+    assert any(a[0] == 'me' and a[1] == 8000 for a in audio), f'no microphone audio blocks: {audio[:5]}'
+    page.evaluate("""() => {
+      __emit('engine', { type: 'transcript:line', source: 'me', line: { id: 'a', t: 3, speaker: 'me', text: 'Good afternoon, നിങ്ങൾ note വായിച്ചിരുന്നോ?' } });
+      __emit('engine', { type: 'transcript:line', source: 'them', line: { id: 'b', t: 9, speaker: 'them', text: 'Yes, I read it. What is the time commitment for a board member?' } });
+      __emit('engine', { type: 'transcript:partial', source: 'them', speaker: 'them', text: 'and also how is the equity' });
+    }""")
+    shot(page, '05-session-empty')
+    assert 'and also how is the equity' in page.locator('.caption .said').inner_text()
+    page.evaluate("""() => {
+      __emit('engine', { type: 'turn:start', turn: { id: 't3', kind: 'assist', question: '', text: '', error: '', hasScreenshot: false, done: false }, status: 'Reading the call…' });
+      __emit('engine', { type: 'turn:done', id: 't3', text: '> At the start it is 8 to 12 hours a month, rising to 12 to 15 during a deal.\\n\\nNext in the script: ask about their current role and any conflict.' });
+    }""")
+    shot(page, '06-session-assist')
+    assert page.locator('.bubble.assist').count() == 1
+    page.click('.caption .linkbtn')
+    shot(page, '07-transcript')
+    assert page.locator('.tl').count() == 3 and page.locator('.tl.partial').count() == 1
+    page.click('.rec button >> nth=0')
+    assert ['session:pause'] in page.evaluate('window.__calls')
+    page.evaluate("__emit('engine', { type: 'session:state', session: { state: 'paused', id: 's9', elapsedMs: 75000, lines: [], partial: {}, mixed: false } })")
+    shot(page, '08-paused')
+    assert page.locator('.rec.paused').count() == 1
+
+    # stop -> history opens
+    page.evaluate("""() => {
+      __emit('engine', { type: 'chat:reset' });
+      __emit('engine', { type: 'session:state', session: { state: 'idle' } });
+      __emit('engine', { type: 'session:ended', id: 's1', title: 'Summarising…', summarising: true });
+    }""")
+    page.wait_for_selector('.row')
+    shot(page, '09-history')
+    assert page.locator('.row').count() == 4 and page.locator('.more').count() == 1
+    assert page.locator('.listen').count() == 1
+    page.fill('textarea', 'board')
+    page.wait_for_timeout(300)
+    shot(page, '10-history-search')
+    assert page.locator('.row').count() == 3  # Ask row + two matches
+    page.keyboard.press('ArrowDown')
+    page.keyboard.press('Enter')
+    page.wait_for_selector('.d-title')
+    assert page.locator('textarea').input_value() == '', 'search text is cleared when a session opens'
+    shot(page, '11-detail-summary')
+    assert page.locator('.tab').count() == 3
+    # notes that stopped early say so, and can be written again from the transcript
+    assert page.locator('.again .why').inner_text().startswith('These notes stop early')
+    page.click('.again .linkbtn')
+    assert page.locator('.again .linkbtn').is_disabled()
+    page.locator('.scroll .md', has_text='Written again').wait_for()
+    assert page.locator('.again .why').count() == 0
+    shot(page, '11b-detail-summary-rewritten')
+    page.click('.tab >> nth=1')
+    shot(page, '12-detail-transcript')
+    page.click('.tab >> nth=2')
+    shot(page, '13-detail-questions')
+    # Little room where the bar is: the whole page may only be 300px tall. The
+    # panel gives way and scrolls inside; nothing is cut off.
+    page.click('.tab >> nth=0')
+    page.evaluate("() => { __state.app.overlay = { up: false, max: 300 }; __emit('state', __state); }")
+    page.wait_for_timeout(100)
+    measure = """() => {
+      const r = (sel) => document.querySelector(sel).getBoundingClientRect();
+      const s = document.querySelector('.panel .scroll');
+      return { root: r('#root').height, bar: [r('.bar').top, r('.bar').bottom], panel: [r('.panel').top, r('.panel').bottom],
+               foot: [r('.panel .foot').top, r('.panel .foot').bottom], scrolls: s ? s.scrollHeight > s.clientHeight + 4 : null,
+               view: window.innerHeight };
+    }"""
+    fit = page.evaluate(measure)
+    shot(page, '13b-detail-little-room')
+    assert fit['root'] <= 300, fit
+    assert fit['foot'][1] <= fit['panel'][1] <= 300 - 14, fit
+    assert fit['scrolls'], fit
+    last = [c for c in page.evaluate('window.__calls') if c[0] == 'send:overlay:height'][-1]
+    assert last[1] <= 300, last
+
+    # Bar low on the screen: panels open over it. The page hangs from the bottom
+    # edge of the window, bar last, panel above it, footer inside the panel.
+    page.evaluate("() => { __state.app.overlay = { up: true, max: 680 }; __emit('state', __state); }")
+    page.wait_for_timeout(100)
+    up = page.evaluate(measure)
+    shot(page, '13c-detail-over-the-bar')
+    assert abs(up['bar'][1] - (up['view'] - 14)) < 1, up
+    assert up['panel'][1] < up['bar'][0] and up['panel'][0] >= up['view'] - 680 + 14 - 1, up
+    assert up['panel'][0] < up['foot'][0] and up['foot'][1] <= up['panel'][1], up
+    page.keyboard.press('Escape')
+    page.wait_for_selector('.row')
+    up = page.evaluate("() => { const r = (sel) => document.querySelector(sel).getBoundingClientRect(); return { bar: r('.bar').top, panel: r('.panel').bottom, view: window.innerHeight }; }")
+    assert up['panel'] < up['bar'], up
+    shot(page, '13d-history-over-the-bar')
+    page.evaluate("() => { delete __state.app.overlay; __emit('state', __state); }")
+    page.wait_for_timeout(100)
+    assert page.evaluate("document.querySelector('#root').getBoundingClientRect().top") == 0
+    assert page.locator('textarea').input_value() == 'board', 'the search comes back with the list'
+    page.keyboard.press('Escape')
+    assert page.locator('.panel').is_hidden()
+    assert page.locator('textarea').input_value() == ''
+
+    # modes + script picker
+    page.click('.chip')
+    shot(page, '14-modes')
+    assert page.locator('.col').nth(1).locator('.opt').count() == 11
+    page.fill('.filter input', 'asha')
+    assert page.locator('.col').nth(1).locator('.opt').count() == 1
+    page.locator('.col').nth(1).locator('.opt').first.click()
+    page.wait_for_timeout(100)
+    assert page.locator('.chip .pin').count() == 1
+    assert page.locator('.chip .name').inner_text() == 'Asha Menon', page.locator('.chip .name').inner_text()
+    shot(page, '15-script-picked')
+    page.keyboard.press('Escape')
+
+    # toggles and notice
+    page.click('.tool >> nth=0')
+    page.wait_for_selector('.notice')
+    shot(page, '16-hidden-notice')
+    assert page.evaluate('window.__state.settings.hideFromCapture') is True
+    page.click('.ask .mini >> nth=0')
+    assert page.locator('textarea').get_attribute('placeholder') == 'Ask anything'
+    page.evaluate("__emit('engine', { type: 'notice', level: 'error', message: 'Add your ElevenLabs API key in Settings › AI & keys to get a live transcript.', action: 'settings:keys' })")
+    shot(page, '17-notice-error')
+    assert page.locator('.notice .act').inner_text() == 'Open settings'
+
+    # settings window
+    sp = ctx.new_page()
+    sp.set_viewport_size({'width': 940, 'height': 680})
+    watch(sp)
+    sp.add_init_script(mock)
+    for name in ['general', 'keys', 'modes', 'shortcuts', 'about']:
+        sp.goto(settings + '#' + name)
+        sp.wait_for_selector('h1')
+        sp.wait_for_timeout(250)
+        sp.screenshot(path=str(out / f'20-settings-{name}.png'), full_page=False)
+    # the see-through slider: 50% see-through is saved as a 0.5 veil
+    sp.goto(settings + '#general')
+    sp.wait_for_selector('.slider input')
+    assert sp.locator('.slider .readout').inner_text() == '38%'
+    sp.evaluate("() => { const el = document.querySelector('.slider input'); el.value = '50'; el.dispatchEvent(new Event('input', { bubbles: true })); }")
+    assert sp.locator('.slider .readout').inner_text() == '50%'
+    assert ['settings:set', {'panelOpacity': 0.5}] in sp.evaluate('window.__calls')
+    # a real drag: every step saves and sends new state back, and the slider
+    # must stay the same element or the drag would stop after the first step
+    box = sp.locator('.slider input').bounding_box()
+    sp.evaluate("document.querySelector('.slider input').dataset.kept = '1'")
+    x0 = box['x'] + 9 + (box['width'] - 18) * 50 / 70
+    y0 = box['y'] + box['height'] / 2
+    sp.mouse.move(x0, y0)
+    sp.mouse.down()
+    for step in range(1, 7):
+        sp.mouse.move(x0 - step * 12, y0)
+    sp.mouse.up()
+    assert sp.evaluate("document.querySelector('.slider input').dataset.kept") == '1', 'the slider is not rebuilt while it is dragged'
+    dragged = int(sp.evaluate("document.querySelector('.slider input').value"))
+    assert dragged < 40, dragged
+    assert sp.locator('.slider .readout').inner_text() == f'{dragged}%'
+    assert sp.evaluate('window.__state.settings.panelOpacity') == (100 - dragged) / 100
+    sp.screenshot(path=str(out / '22-settings-see-through.png'))
+    sp.goto(settings + '#shortcuts')
+    sp.wait_for_selector('.hotkey')
+    sp.locator('.hotkey').nth(3).click()
+    assert sp.locator('.hotkey.recording').count() == 1
+    sp.keyboard.press('Meta+Shift+KeyK')
+    sp.wait_for_timeout(100)
+    assert ['shortcuts:set', {'id': 'newChat', 'accel': 'CommandOrControl+Shift+K'}] in sp.evaluate('window.__calls')
+    sp.screenshot(path=str(out / '21-settings-shortcut-changed.png'))
+    sp.goto(settings + '#modes')
+    sp.wait_for_selector('#mode-context')
+    sp.fill('#mode-context', 'New instructions for this mode.')
+    sp.wait_for_timeout(700)
+    saved = [c for c in sp.evaluate('window.__calls') if c[0] == 'modes:save']
+    assert saved and saved[-1][1]['context'] == 'New instructions for this mode.', saved
+    assert sp.evaluate("document.activeElement.id") == 'mode-context', 'typing focus is kept across autosave'
+    browser.close()
+
+print('problems:', json.dumps(problems, indent=1) if problems else 'none')
+sys.exit(1 if problems else 0)
