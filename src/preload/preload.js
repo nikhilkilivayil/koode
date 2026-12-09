@@ -12,9 +12,10 @@ const INVOKE = new Set([
   'session:start', 'session:pause', 'session:resume', 'session:stop',
   'history:list', 'history:get', 'history:trash', 'history:export', 'history:summarise',
   'shortcuts:set', 'clipboard:write', 'open:external', 'permission:open', 'data:open', 'app:quit',
+  'log:show', 'copy:make', 'copy:reveal',
 ]);
 const SEND = new Set(['audio', 'audio:system-unavailable', 'overlay:height', 'overlay:hide', 'overlay:blur', 'settings:open', 'diag', 'overlay:pointer', 'overlay:drag', 'overlay:mini']);
-const LISTEN = new Set(['state', 'engine', 'command']);
+const LISTEN = new Set(['state', 'engine', 'command', 'copy']);
 
 contextBridge.exposeInMainWorld('koode', {
   invoke(channel, ...args) {

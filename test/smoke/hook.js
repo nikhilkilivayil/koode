@@ -5,9 +5,13 @@
 // Run by test/smoke/run.sh.
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { SUMMARY_MAX_TOKENS } = require('../../src/main/engine');
+const { openPreset } = require('../../src/main/preset');
+const { STEPS } = require('../../src/main/copy');
 
 const OUT = process.env.KOODE_SMOKE_OUT || '/tmp/koode-smoke-out';
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -174,6 +178,58 @@ module.exports = async function smoke(k) {
     await js('window.koode.send("overlay:mini", false)');
     await wait(400);
     check('and the bar comes back where it was', JSON.stringify(overlay.getBounds()) === JSON.stringify(barBounds) && k.getPlacement().mini === false && await js('!document.querySelector("#root").classList.contains("tucked")'), JSON.stringify(overlay.getBounds()));
+
+    // Another Mac: an installer made from the running app. The commands that
+    // only a Mac has are stood in for; the copy's own check runs for real,
+    // with this Electron in place of the copy's.
+    const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koode-smoke-copy-'));
+    const shell = path.join(copyDir, 'shell', 'Koode.app');
+    fs.mkdirSync(path.join(shell, 'Contents', 'MacOS'), { recursive: true });
+    fs.mkdirSync(path.join(shell, 'Contents', 'Resources', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(shell, 'Contents', 'MacOS', 'Koode'), '');
+    fs.writeFileSync(path.join(shell, 'Contents', 'Info.plist'), '<key>CFBundleVersion</key><string>1.0.0</string>');
+    const tools = [];
+    let packedPreset = null;
+    const standIn = (command, args, options = {}) => new Promise((resolve, reject) => {
+      const tool = path.basename(command);
+      tools.push(tool);
+      if (tool === 'Koode') {
+        execFile(process.execPath, args, { env: { ...options.env, PATH: process.env.PATH } }, (error, stdout, stderr) => {
+          if (error) reject(Object.assign(error, { stdout: String(stdout), stderr: String(stderr) }));
+          else resolve({ stdout: String(stdout), stderr: String(stderr) });
+        });
+        return;
+      }
+      if (tool === 'ditto') fs.cpSync(args[0], args[1], { recursive: true });
+      if (tool === 'hdiutil') {
+        const stage = args[args.indexOf('-srcfolder') + 1];
+        packedPreset = fs.readFileSync(path.join(stage, 'Koode.app', 'Contents', 'Resources', 'app', 'preset.bin'));
+        fs.writeFileSync(args[args.length - 1], 'disk image');
+      }
+      resolve({ stdout: '', stderr: '' });
+    });
+    k.openSettings('copy');
+    await wait(500);
+    check('Settings has the Another Mac page', await settings.webContents.executeJavaScript('document.querySelector("h1")?.textContent === "Another Mac" && [...document.querySelectorAll(".nav")].length === 6'));
+    await snap(settings, '07-settings-another-mac');
+    await settings.webContents.executeJavaScript('window.__steps = []; window.koode.on("copy", (e) => window.__steps.push(e.step)); true');
+    const empty = await k.makeCopy({ keys: 'other', otherKeys: { anthropic: '  ' }, test: { run: standIn, bundle: shell, savePath: path.join(copyDir, 'none.dmg') } });
+    check('other keys have to be given before an installer is made', empty.ok === false && /Paste at least one key/.test(empty.message) && tools.length === 0, JSON.stringify(empty));
+    const savePath = path.join(copyDir, 'Koode Installer.dmg');
+    const workFolders = () => fs.readdirSync(os.tmpdir()).filter((name) => /^koode-copy-[A-Za-z0-9]{6}$/.test(name)).sort().join(' ');
+    const workBefore = workFolders();
+    const made = await k.makeCopy({ keys: 'mine', modeIds: [added.id, 'no-such-mode'], test: { run: standIn, bundle: shell, savePath } });
+    check('an installer is made from the running app and saved where asked', made.ok === true && made.path === savePath && fs.readFileSync(savePath, 'utf8') === 'disk image'
+      && made.keys.anthropic && made.keys.elevenlabs && made.modes === 1 && made.files === 4, JSON.stringify(made));
+    check('the steps run in order and the copy checks itself', tools.join(' ') === 'ditto xattr codesign codesign Koode hdiutil', tools.join(' '));
+    check('each step is reported to the Settings page', JSON.stringify(await settings.webContents.executeJavaScript('window.__steps')) === JSON.stringify(STEPS));
+    const carried = packedPreset ? openPreset(packedPreset).payload : { keys: {}, modes: [] };
+    check('the copy holds the keys and the ticked mode, sealed', carried.keys.anthropic === 'test-anthropic' && carried.keys.elevenlabs === 'test-elevenlabs'
+      && carried.modes.length === 1 && carried.modes[0].name === 'Smoke mode' && carried.modes[0].files.length === 4
+      && !packedPreset.toString('utf8').includes('test-anthropic'));
+    const copyLog = fs.readFileSync(path.join(process.env.KOODE_DATA_DIR, 'logs', 'koode.log'), 'utf8');
+    check('the log notes the installer without the keys', /"event":"copy:done"/.test(copyLog) && !copyLog.includes('test-anthropic') && !copyLog.includes('test-elevenlabs'));
+    check('the working folder is cleared away', workFolders() === workBefore, workFolders());
 
     // privacy toggle and shortcuts
     await js('window.koode.invoke("settings:set", { hideFromCapture: true })');

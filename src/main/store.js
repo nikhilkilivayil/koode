@@ -199,6 +199,56 @@ class Store {
     return true;
   }
 
+  // A mode as one object, with the text of its files: what an installed copy
+  // of Koode takes along to another Mac (see preset.js).
+  exportMode(id) {
+    const mode = this.getMode(id);
+    if (!mode) return null;
+    return {
+      id: mode.id,
+      name: mode.name,
+      context: mode.context || '',
+      files: mode.files.map((file) => ({ ...file, text: this.getFileText(file.id) })),
+    };
+  }
+
+  // Takes in a mode made by exportMode. A mode with the same id is replaced,
+  // files and all; other modes are left alone.
+  putMode(input) {
+    const id = String(input.id || '');
+    if (!id) throw new Error('Mode has no id');
+    let mode = this.modes.find((m) => m.id === id);
+    if (mode) {
+      for (const file of mode.files || []) this._deleteFileText(file.id);
+    } else {
+      mode = { id, name: '', context: '', files: [] };
+      this.modes.push(mode);
+    }
+    if (!mode.locked) {
+      mode.name = String(input.name || '').trim() || 'Untitled mode';
+      mode.context = String(input.context || '');
+    }
+    mode.files = [];
+    for (const file of Array.isArray(input.files) ? input.files : []) {
+      const text = String(file.text || '');
+      const name = String(file.name || 'file');
+      const fileId = /^[\w-]{1,80}$/.test(String(file.id || '')) ? String(file.id) : newId('file-');
+      fs.writeFileSync(path.join(this.filesDir, `${fileId}.txt`), text, 'utf8');
+      mode.files.push({
+        id: fileId,
+        name,
+        ext: path.extname(name).replace('.', '').toLowerCase(),
+        size: Number(file.size) || Buffer.byteLength(text),
+        chars: text.length,
+        addedAt: Number(file.addedAt) || Date.now(),
+      });
+    }
+    this._saveModes();
+    const focus = this.settings.focusFileId;
+    if (focus && !this.modes.some((m) => (m.files || []).some((f) => f.id === focus))) this.setSettings({ focusFileId: null });
+    return this.getMode(id);
+  }
+
   getFileText(fileId) {
     try {
       return fs.readFileSync(path.join(this.filesDir, `${path.basename(fileId)}.txt`), 'utf8');

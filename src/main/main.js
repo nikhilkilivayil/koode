@@ -7,6 +7,7 @@ const {
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const { execFile } = require('node:child_process');
 
 const defaults = require('./defaults');
 const { Store } = require('./store');
@@ -17,8 +18,15 @@ const { captureScreen } = require('./capture');
 const { extractFile, SUPPORTED } = require('./extract');
 const { formatClock } = require('./context');
 const { placeBar, overNothing, miniSpot } = require('./placement');
+const { sealPreset, buildPayload, takePreset } = require('./preset');
+const { makeInstaller, chipName, MIN_MACOS } = require('./copy');
 
 const isMac = process.platform === 'darwin';
+// The Koode folder: where the program is. Normally that is the folder Koode
+// was set up in. In a copy installed on another Mac it is inside the app, and
+// the copy says so when it starts (see copy.js).
+const ROOT = path.join(__dirname, '..', '..');
+const STANDALONE = process.env.KOODE_STANDALONE === '1';
 const PAD = 14; // transparent margin around the bar, room for its shadow
 const BAR_W = 760;
 const WIN_W = BAR_W + PAD * 2;
@@ -37,11 +45,16 @@ const APP_VERSION = require('../../package.json').version;
 // ---- diagnostics log ---------------------------------------------------------
 // Technical events only (connections, permissions, errors, counts), kept in
 // logs/koode.log in the Koode folder. Never what was said, asked or answered,
-// and never a key.
+// and never a key. An installed copy has no Koode folder to write in (an app
+// does not change itself), so it keeps the log where macOS keeps logs.
 
-const LOG_DIR = process.env.KOODE_DATA_DIR
-  ? path.join(process.env.KOODE_DATA_DIR, 'logs')
-  : path.join(__dirname, '..', '..', 'logs');
+function logDir() {
+  if (process.env.KOODE_DATA_DIR) return path.join(process.env.KOODE_DATA_DIR, 'logs');
+  if (!STANDALONE) return path.join(ROOT, 'logs');
+  return isMac ? path.join(os.homedir(), 'Library', 'Logs', defaults.APP_NAME) : path.join(app.getPath('userData'), 'logs');
+}
+
+const LOG_DIR = logDir();
 const LOG_FILE = path.join(LOG_DIR, 'koode.log');
 const LOG_MAX_BYTES = 512 * 1024;
 let logState = 'new'; // 'new' | 'on' | 'off'
@@ -622,6 +635,7 @@ function buildAppMenu() {
         { role: 'about' },
         { type: 'separator' },
         { label: 'Settings…', click: () => openSettings('general') },
+        ...(STANDALONE ? [] : [{ label: 'Install on Another Mac…', click: () => openSettings('copy') }]),
         { type: 'separator' },
         { role: 'hide' },
         { role: 'hideOthers' },
@@ -701,6 +715,11 @@ function publicState() {
       platform: process.platform,
       dataDir: store.baseDir,
       packaged: app.isPackaged,
+      // A copy installed on another Mac, and when it was made.
+      standalone: STANDALONE,
+      madeAt: BUILD.madeAt || null,
+      // Whether an installer for another Mac can be made from here.
+      copy: copyInfo(),
       keysEncrypted: Boolean(store.cipher.encrypt),
       keysLocked: store.keysLocked(),
       // Where panels open from the bar and how tall the bar's page may get
@@ -775,6 +794,141 @@ function sessionMarkdown(record) {
     lines.push(`- [${formatClock(line.t)}] **${names[line.speaker] || 'Call'}:** ${line.text}`);
   }
   return `${lines.join('\n')}\n`;
+}
+
+// ---- another Mac -------------------------------------------------------------
+// Settings › Another Mac makes an installer: this app with the program inside
+// it, and the keys, modes and settings chosen there (copy.js, preset.js).
+
+const BUILD = (() => {
+  if (!STANDALONE) return {};
+  try {
+    return JSON.parse(fs.readFileSync(path.join(ROOT, 'build.json'), 'utf8'));
+  } catch {
+    return {};
+  }
+})();
+
+// The app that is running: Koode.app/Contents/MacOS/Koode.
+function runningBundle() {
+  return path.resolve(process.execPath, '..', '..', '..');
+}
+
+function copyInfo() {
+  const info = { available: false, reason: '', chip: chipName(process.arch), minMacOS: MIN_MACOS };
+  if (!isMac) info.reason = 'Installers are made on a Mac.';
+  else if (STANDALONE) info.reason = 'Installers are made on the Mac where Koode was set up.';
+  else if (path.basename(runningBundle()) !== `${defaults.APP_NAME}.app`) info.reason = 'Open Koode with Start.command first. The installer is made from the built app.';
+  else info.available = true;
+  return info;
+}
+
+function run(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { maxBuffer: 16 * 1024 * 1024, timeout: 15 * 60 * 1000, ...options }, (error, stdout, stderr) => {
+      if (error) {
+        error.stdout = String(stdout || '');
+        error.stderr = String(stderr || '');
+        reject(error);
+      } else {
+        resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
+      }
+    });
+  });
+}
+
+let copyBusy = false;
+let lastCopy = null;
+
+async function makeCopy(options = {}) {
+  const info = copyInfo();
+  // The test driver stands in for the commands that only a Mac has.
+  const test = process.env.KOODE_TEST_HOOK && options.test ? options.test : null;
+  if (!info.available && !test) return { ok: false, message: info.reason };
+  if (copyBusy) return { ok: false, message: 'An installer is already being made.' };
+  if (engine.sessionSnapshot().state !== 'idle') {
+    return { ok: false, message: 'Stop listening first. Making the installer keeps this Mac busy for about a minute.' };
+  }
+
+  const choice = ['mine', 'other', 'none'].includes(options.keys) ? options.keys : 'none';
+  let keys = {};
+  if (choice === 'mine') keys = store.getKeys();
+  if (choice === 'other') {
+    const given = options.otherKeys || {};
+    keys = { anthropic: String(given.anthropic || '').trim(), elevenlabs: String(given.elevenlabs || '').trim() };
+  }
+  if (choice === 'mine' && !keys.anthropic && !keys.elevenlabs) return { ok: false, message: 'No keys are saved on this Mac yet.' };
+  if (choice === 'other' && !keys.anthropic && !keys.elevenlabs) return { ok: false, message: 'Paste at least one key, or choose “No keys”.' };
+
+  let target = test ? test.savePath : null;
+  if (!target) {
+    const result = await dialog.showSaveDialog(settingsWin || overlay, {
+      title: 'Save the installer',
+      defaultPath: path.join(app.getPath('desktop'), `${defaults.APP_NAME} Installer.dmg`),
+      filters: [{ name: 'Disk image', extensions: ['dmg'] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    target = result.filePath;
+  }
+
+  copyBusy = true;
+  const started = Date.now();
+  const modeIds = Array.isArray(options.modeIds) ? options.modeIds.map(String) : [];
+  const tell = (step) => {
+    if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('copy', { step });
+  };
+  diag('copy:start', { keys: choice, modes: modeIds.length });
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koode-copy-'));
+  try {
+    const payload = buildPayload(store, { keys, modeIds });
+    const made = await makeInstaller({
+      root: ROOT,
+      bundle: test ? test.bundle : runningBundle(),
+      workDir,
+      preset: sealPreset(payload),
+      version: APP_VERSION,
+      arch: process.arch,
+      run: test ? test.run : run,
+      onStep: tell,
+    });
+    // The image is made where nothing asks for permission and moved from
+    // there to the place that was chosen in the save window.
+    try {
+      await fs.promises.copyFile(made.dmg, target);
+    } catch (error) {
+      const refused = new Error(`The installer could not be saved in that place (${(error && error.code) || 'not allowed'}). Choose another folder.`);
+      refused.step = 'save';
+      throw refused;
+    }
+    lastCopy = target;
+    const summary = {
+      keys: { anthropic: Boolean(payload.keys.anthropic), elevenlabs: Boolean(payload.keys.elevenlabs) },
+      modes: payload.modes.length,
+      files: payload.modes.reduce((sum, mode) => sum + mode.files.length, 0),
+    };
+    diag('copy:done', { ms: Date.now() - started, bytes: made.bytes, packages: made.packages, checked: made.report.checked, ...summary });
+    return { ok: true, path: target, name: path.basename(target), bytes: made.bytes, ...summary };
+  } catch (error) {
+    const message = String((error && error.message) || error).slice(0, 300);
+    diag('copy:error', { step: (error && error.step) || null, message });
+    return { ok: false, step: (error && error.step) || null, message };
+  } finally {
+    // The working folder held a copy of the keys; it does not outlive the job.
+    await fs.promises.rm(workDir, { recursive: true, force: true }).catch(() => {});
+    copyBusy = false;
+  }
+}
+
+// A copy takes in what it was given, once (preset.js says what and when).
+function readPreset() {
+  const file = process.env.KOODE_PRESET;
+  if (!file) return;
+  try {
+    const taken = takePreset(store, fs.readFileSync(file));
+    if (taken) diag('preset:applied', taken);
+  } catch (error) {
+    diag('preset:error', { message: String((error && error.message) || error).slice(0, 200) });
+  }
 }
 
 // ---- IPC ---------------------------------------------------------------------
@@ -972,6 +1126,16 @@ function registerIpc() {
     return true;
   });
   handle('data:open', () => shell.openPath(store.baseDir));
+  handle('log:show', () => {
+    if (fs.existsSync(LOG_FILE)) shell.showItemInFolder(LOG_FILE);
+    else shell.openPath(LOG_DIR);
+    return true;
+  });
+  handle('copy:make', (options) => makeCopy(options || {}));
+  handle('copy:reveal', () => {
+    if (lastCopy && fs.existsSync(lastCopy)) shell.showItemInFolder(lastCopy);
+    return Boolean(lastCopy);
+  });
   handle('app:quit', () => app.quit());
 }
 
@@ -995,8 +1159,10 @@ app.whenReady().then(() => {
     ? { encrypt: (text) => safeStorage.encryptString(text), decrypt: (buffer) => safeStorage.decryptString(buffer) }
     : {};
   store = new Store(path.join(app.getPath('userData'), 'data'), cipher);
+  readPreset();
   diag('app:start', {
     version: APP_VERSION,
+    standalone: STANDALONE,
     electron: process.versions.electron,
     platform: process.platform,
     arch: process.arch,
@@ -1068,7 +1234,7 @@ app.whenReady().then(() => {
   if (process.env.KOODE_TEST_HOOK) {
     // Test driver: gets the internals and exercises the app.
     require(process.env.KOODE_TEST_HOOK)({
-      app, store, engine, openSettings, showOverlay, hideOverlay, runCommand,
+      app, store, engine, openSettings, showOverlay, hideOverlay, runCommand, makeCopy,
       getOverlay: () => overlay,
       getPlacement: () => ({ ...place, barAt: { ...barAt }, passing, watching: Boolean(pointerTimer), mini, miniAt: miniAt && { ...miniAt } }),
       getSettingsWindow: () => settingsWin,

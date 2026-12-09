@@ -22,6 +22,38 @@ Call-കൾക്കിടയിൽ കൂടെ നിൽക്കുന്ന 
 
 `Koode.app` ഒരു ചെറിയ പുറംചട്ട മാത്രമാണ്; program ഈ ഫോൾഡറിലെ `src/`-ൽ നിന്നാണ് ഓടുന്നത്. അതുകൊണ്ട് ഈ ഫോൾഡർ delete ചെയ്യരുത്. Program മാറിയാൽ (update) Start.command ഒന്നുകൂടി തുറക്കുക: Koode restart ആകും, macOS അനുമതികൾ വീണ്ടും ചോദിക്കില്ല.
 
+## മറ്റൊരു Mac-ൽ install ചെയ്യാൻ
+
+മറ്റൊരു Mac-ൽ ഈ ഫോൾഡറോ Node.js-ഓ Start.command-ഓ വേണ്ട. ഈ Mac-ലെ Koode തന്നെ ഒരു installer (`.dmg`) ഉണ്ടാക്കിത്തരും; അതിനുള്ളിൽ program മുഴുവനും ഉണ്ട്, keys-ഉം നേരത്തേ set ചെയ്തിരിക്കും.
+
+**ഈ Mac-ൽ**
+
+1. Settings › **Another Mac** തുറക്കുക (അല്ലെങ്കിൽ menu bar-ൽ Koode › Install on Another Mac…).
+2. Keys തിരഞ്ഞെടുക്കുക:
+   - **The keys saved on this Mac**: ഈ Mac-ലെ അതേ keys. ആ Mac-ലെ ഉപയോഗവും നിങ്ങളുടെ account-ൽ തന്നെ bill ആകും.
+   - **Other keys, made for that Mac**: ആ Mac-നു മാത്രമായി ഉണ്ടാക്കിയ keys paste ചെയ്യാം. ഇതാണ് കൂടുതൽ സുരക്ഷിതം: spending limit വെക്കാം, ഈ Mac-നെ തൊടാതെ cancel ചെയ്യാം.
+   - **No keys**: ആ Mac-ൽ Settings › AI & keys-ൽ keys കൊടുക്കണം.
+3. കൂടെ പോകേണ്ട modes tick ചെയ്യുക (instructions-ഉം reference files-ഉം സഹിതം). Tick ചെയ്യാത്തവ ഈ Mac-ൽ തന്നെ നിൽക്കും.
+4. **Make installer…** അമർത്തി സൂക്ഷിക്കേണ്ട സ്ഥലം കൊടുക്കുക. ഒരു മിനിറ്റിനുള്ളിൽ `Koode Installer.dmg` തയ്യാറാകും (ഏകദേശം 140 MB). Call കേൾക്കുന്ന സമയത്ത് ഇത് ചെയ്യില്ല; ആദ്യം Listen നിർത്തുക.
+
+**മറ്റേ Mac-ൽ**
+
+1. ആ file അവിടെ എത്തിക്കുക (AirDrop, USB drive), തുറന്ന് Koode-നെ Applications-ലേക്ക് വലിച്ചിടുക.
+2. Applications-ൽ നിന്ന് Koode തുറക്കുക. macOS "could not verify" എന്ന് പറഞ്ഞാൽ: Done അമർത്തി System Settings › Privacy & Security-ൽ താഴേക്ക് scroll ചെയ്ത് **Open Anyway** അമർത്തുക. ഇത് ഒരു തവണ മാത്രം; Koode തുറക്കാൻ ശ്രമിച്ച ശേഷം ഏകദേശം ഒരു മണിക്കൂർ ആ ബട്ടൺ അവിടെ കാണും.
+3. Listen അമർത്തുമ്പോൾ macOS Microphone-ഉം Screen & System Audio Recording-ഉം ചോദിക്കും. രണ്ടും അനുവദിച്ച് Koode quit ചെയ്ത് വീണ്ടും തുറക്കുക.
+
+ഇതേ വിവരം installer-നുള്ളിലെ "How to install.txt"-ലും ഉണ്ട്.
+
+**അറിഞ്ഞിരിക്കേണ്ടത്**
+
+- **Installer-ൽ keys ഉണ്ട്.** ആ file കിട്ടുന്ന ആർക്കും ആ keys എടുത്ത് ഉപയോഗിക്കാം; ചെലവ് നിങ്ങളുടെ account-ൽ വരും. വിശ്വാസമുള്ളവർക്ക് മാത്രം കൊടുക്കുക, online-ൽ ഇടരുത്, install കഴിഞ്ഞാൽ file delete ചെയ്യുക. Installer GitHub-ലേക്ക് പോകില്ല (`.dmg` files `.gitignore`-ൽ ഉണ്ട്).
+- **ഏത് Mac-ൽ:** installer ഉണ്ടാക്കുന്ന Mac-ന്റെ അതേ തരം chip (Apple chip ആണെങ്കിൽ M1-ഓ പുതിയതോ), macOS 13-ഓ പുതിയതോ.
+- **macOS-ന്റെ മുന്നറിയിപ്പ്:** Koode-ന് Apple Developer ID ഇല്ലാത്തതുകൊണ്ടാണ് "Open Anyway" വേണ്ടിവരുന്നത്. AirDrop വഴിയോ download വഴിയോ വന്ന file-ന് ഇത് ഒരു തവണ ചോദിക്കും.
+- **കൂടെ പോകുന്നത്:** keys, tick ചെയ്ത modes, General-ലെയും AI & keys-ലെയും settings. **പോകാത്തത്:** History (പഴയ calls), നിങ്ങളുടെ പേര്, microphone തിരഞ്ഞെടുപ്പ്, bar-ന്റെ സ്ഥാനം.
+- **Update:** Koode മാറിയാൽ പുതിയ installer ഉണ്ടാക്കി ആ Mac-ൽ പഴയ Koode-ന് മുകളിൽ വീണ്ടും install ചെയ്യുക. പുതിയ keys-ഉം tick ചെയ്ത modes-ഉം അവിടെ പുതുക്കപ്പെടും; ആ Mac-ലെ settings-ഉം History-യും അവിടെ ഉണ്ടാക്കിയ modes-ഉം അതേപടി നിൽക്കും. ഓരോ പുതിയ copy-യെയും macOS പുതിയ app ആയാണ് കാണുന്നത്: Microphone / Screen അനുമതികൾ വീണ്ടും ചോദിച്ചേക്കാം, Keychain ആ Mac-ന്റെ password ചോദിച്ചാൽ **Always Allow** കൊടുക്കുക.
+- **Log:** ആ Mac-ൽ `~/Library/Logs/Koode/koode.log` (Settings › About › Diagnostics log › Show). എന്തെങ്കിലും പ്രശ്നം വന്നാൽ ഈ file ആണ് നോക്കേണ്ടത്.
+- Installed copy-യിൽ "Another Mac" page ഇല്ല: installer ഉണ്ടാക്കുന്നത് Koode set ചെയ്ത Mac-ൽ മാത്രം.
+
 ## ഉപയോഗം
 
 | ചെയ്യേണ്ടത് | എങ്ങനെ |
@@ -85,6 +117,7 @@ Bar-ലെ കണ്ണ് ബട്ടൺ അമർത്തിയാൽ Koode 
 - ചോദ്യങ്ങളും screenshots-ഉം: Anthropic-ലേക്ക്.
 - Call audio: ElevenLabs-ലേക്ക് (നിശബ്ദത അയക്കില്ല).
 - Sessions, modes, ഫയലുകൾ, keys: ഈ Mac-ൽ മാത്രം, `~/Library/Application Support/Koode/data`. Keys macOS Keychain കൊണ്ട് encrypt ചെയ്താണ് സൂക്ഷിക്കുന്നത്.
+- മറ്റൊരു Mac-നുള്ള installer ഉണ്ടാക്കുമ്പോൾ മാത്രം, നിങ്ങൾ തിരഞ്ഞെടുത്ത keys-ഉം modes-ഉം ആ file-ലേക്ക് പോകും (മുകളിലെ "മറ്റൊരു Mac-ൽ install ചെയ്യാൻ" കാണുക).
 
 നിയമമോ നിങ്ങളുടെ ധാരണയോ ആവശ്യപ്പെടുന്നിടത്ത്, call transcribe ചെയ്യുന്നുണ്ടെന്ന് മറുവശത്തുള്ളവരോട് പറയുക.
 

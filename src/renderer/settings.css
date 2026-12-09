@@ -572,3 +572,99 @@ textarea::placeholder {
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
+
+/* ---- another Mac ---- */
+
+.otherkeys {
+  display: grid;
+  gap: 8px;
+}
+
+.otherkeys input {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.footnote.caution {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--lamp-soft);
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.make {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.make .help {
+  margin-top: 0;
+}
+
+.steps {
+  display: grid;
+  gap: 2px;
+  margin-top: 14px;
+  padding: 10px 14px;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  color: var(--faint);
+}
+
+.step .dot {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+}
+
+.step.now {
+  color: var(--text);
+  font-weight: 580;
+}
+
+.step.now .dot {
+  border-color: var(--lamp);
+  box-shadow: 0 0 0 3px var(--lamp-soft);
+}
+
+.step.done {
+  color: var(--muted);
+}
+
+.step.done .dot {
+  border-color: var(--leaf);
+  color: var(--leaf);
+}
+
+.card.done {
+  margin-top: 14px;
+}
+
+.card.done .block .name {
+  font-weight: 580;
+}
+
+.todo {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.todo li + li {
+  margin-top: 4px;
+}

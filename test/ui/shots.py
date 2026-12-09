@@ -348,7 +348,7 @@ with sync_playwright() as p:
     sp.set_viewport_size({'width': 940, 'height': 680})
     watch(sp)
     sp.add_init_script(mock)
-    for name in ['general', 'keys', 'modes', 'shortcuts', 'about']:
+    for name in ['general', 'keys', 'modes', 'shortcuts', 'copy', 'about']:
         sp.goto(settings + '#' + name)
         sp.wait_for_selector('h1')
         sp.wait_for_timeout(250)
@@ -392,6 +392,94 @@ with sync_playwright() as p:
     saved = [c for c in sp.evaluate('window.__calls') if c[0] == 'modes:save']
     assert saved and saved[-1][1]['context'] == 'New instructions for this mode.', saved
     assert sp.evaluate("document.activeElement.id") == 'mode-context', 'typing focus is kept across autosave'
+
+    # Another Mac: choosing what goes into the installer, making it, and what is shown after.
+    def copy_calls():
+        return [c[1] for c in sp.evaluate('window.__calls') if c[0] == 'copy:make']
+    sp.goto(settings + '#copy')
+    sp.wait_for_selector('.make .btn')
+    assert sp.locator('h1').inner_text() == 'Another Mac'
+    assert sp.locator('.nav.on').inner_text() == 'Another Mac'
+    assert sp.locator('select').input_value() == 'mine', 'keys saved on this Mac are the first choice when there are some'
+    assert sp.locator('.caution').count() == 1 and 'Anyone who gets the file can use them' in sp.locator('.caution').inner_text()
+    assert 'an Apple chip (M1 or newer) and macOS 13 or newer' in sp.locator('.make .help').inner_text()
+    # General has no files, so it is not offered; the three modes of one's own are, none ticked.
+    rows = sp.locator('.card .item .name').all_inner_texts()
+    assert rows == ['API keys', 'Board recruitment', 'Sales conversation', 'Team meeting'], rows
+    assert sp.locator('.card .switch[aria-checked="true"]').count() == 0, 'no mode goes along unless it is ticked'
+    assert 'Instructions and 10 reference files' in sp.locator('.card .item').nth(1).inner_text()
+    assert 'Instructions and 1 reference file' in sp.locator('.card .item').nth(2).inner_text() and 'files' not in sp.locator('.card .item').nth(2).locator('.desc').inner_text()
+
+    # No keys: the warning goes away and the page says what happens instead.
+    sp.select_option('select', 'none')
+    assert sp.locator('.caution').count() == 0
+    assert 'will ask for keys' in sp.locator('.card .item').first.inner_text()
+    # Other keys: two fields; what is typed survives a state update from the app.
+    sp.select_option('select', 'other')
+    assert sp.locator('.otherkeys input').count() == 2 and sp.locator('.caution').count() == 1
+    sp.locator('.otherkeys input').first.click()
+    sp.keyboard.type('claude-key-for-the-other-mac')
+    sp.evaluate("__emit('state', __state)")
+    sp.wait_for_timeout(60)
+    assert sp.evaluate("document.activeElement.dataset.copyKey") == 'anthropic', 'the field being typed in is not rebuilt'
+    sp.keyboard.type('-x')
+    assert sp.locator('.otherkeys input').first.input_value() == 'claude-key-for-the-other-mac-x'
+    assert sp.locator('.otherkeys input').first.get_attribute('type') == 'password'
+    sp.locator('.card .switch').nth(1).click()   # Sales conversation
+    shot(sp, '23-settings-another-mac-other-keys')
+
+    # Making it: the button is held, the steps tick off, the result says what to do next.
+    sp.evaluate("window.__copyHold = 900")
+    sp.click('.make .btn')
+    sp.wait_for_selector('.steps .step.now')
+    assert sp.locator('.make .btn').is_disabled() and 'Making the installer' in sp.locator('.make .btn').inner_text()
+    assert sp.locator('select').is_disabled()
+    sp.wait_for_selector('.steps .step[data-step="pack"].now')
+    assert sp.locator('.steps .step.done').count() == 4
+    shot(sp, '24-settings-another-mac-making')
+    sp.wait_for_selector('.card.done')
+    assert copy_calls()[-1] == {'keys': 'other', 'otherKeys': {'anthropic': 'claude-key-for-the-other-mac-x', 'elevenlabs': ''}, 'modeIds': ['sales']}, copy_calls()[-1]
+    assert sp.locator('.steps').count() == 0
+    assert 'Koode Installer.dmg (142 MB) is ready' in sp.locator('.card.done').inner_text()
+    assert 'It holds the keys. Delete the file once Koode is on the other Mac.' in sp.locator('.card.done').inner_text()
+    assert sp.locator('.todo li').count() == 3 and 'Open Anyway' in sp.locator('.todo').inner_text()
+    assert sp.locator('.otherkeys input').first.input_value() == '', 'pasted keys are not kept on the page after the installer is made'
+    sp.click('.card.done .btn')
+    assert ['copy:reveal'] in sp.evaluate('window.__calls')
+    shot(sp, '25-settings-another-mac-done')
+
+    # With the keys of this Mac and no modes: nothing is asked beyond the choice.
+    sp.evaluate("window.__copyHold = 0")
+    sp.select_option('select', 'mine')
+    sp.locator('.card .switch[aria-checked="true"]').click()
+    sp.click('.make .btn')
+    sp.wait_for_selector('.card.done')
+    assert copy_calls()[-1] == {'keys': 'mine', 'modeIds': []}, copy_calls()[-1]
+    # A failure is shown in words; closing the save window is not a failure.
+    sp.evaluate("window.__copyAnswer = { ok: false, step: 'sign', message: 'codesign: the copy could not be signed' }")
+    sp.click('.make .btn')
+    sp.wait_for_selector('.errors')
+    assert sp.locator('.errors').inner_text() == 'Signing the copy did not finish. codesign: the copy could not be signed' and sp.locator('.card.done').count() == 0
+    sp.evaluate("window.__copyAnswer = { ok: false, canceled: true }")
+    sp.click('.make .btn')
+    sp.wait_for_timeout(120)
+    sp.wait_for_selector('.make .btn:not([disabled])')
+    assert sp.locator('.errors').count() == 0 and sp.locator('.card.done').count() == 0
+    # Where an installer cannot be made, the page says why and the button is held.
+    sp.evaluate("() => { __state.app.copy = { available: false, reason: 'Open Koode with Start.command first. The installer is made from the built app.', chip: '', minMacOS: '13' }; __emit('state', __state); }")
+    sp.wait_for_timeout(80)
+    assert sp.locator('.make .btn').is_disabled() and 'Start.command' in sp.locator('.make .help').inner_text()
+    # In a copy installed on another Mac the page is not there at all.
+    sp.evaluate("() => { __state.app.standalone = true; __state.app.madeAt = '2026-12-09T08:00:00.000Z'; __emit('state', __state); }")
+    sp.wait_for_timeout(80)
+    assert sp.locator('h1').inner_text() == 'General' and 'Another Mac' not in sp.locator('.side').inner_text()
+    sp.goto(settings + '#about')
+    sp.wait_for_selector('h1')
+    sp.evaluate("() => { __state.app.standalone = true; __state.app.madeAt = '2026-12-09T08:00:00.000Z'; __emit('state', __state); }")
+    sp.wait_for_timeout(80)
+    assert 'installed from a copy made on' in sp.locator('.page').inner_text() and '2026' in sp.locator('.page').inner_text()
+    sp.locator('.card .btn', has_text='Show').click()
+    assert ['log:show'] in sp.evaluate('window.__calls')
     browser.close()
 
 print('problems:', json.dumps(problems, indent=1) if problems else 'none')

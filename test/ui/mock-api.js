@@ -1,12 +1,12 @@
 // Stand-in for the preload bridge so the pages can be opened in a plain browser.
 (() => {
-  const listeners = { state: [], engine: [], command: [] };
+  const listeners = { state: [], engine: [], command: [], copy: [] };
   const now = Date.now();
   const files = [];
   const names = ['Asha_Menon', 'Ravi_Kumar', 'Meera_Nair', 'Arun_Das', 'Divya_Rao', 'Kiran_Thomas', 'Latha_Iyer', 'Manoj_Pillai', 'Priya_Varma', 'Suresh_Babu'];
   names.forEach((n, i) => files.push({ id: `f${i}`, name: `Call_Script_${n}_07Dec2026.md`, ext: 'md', size: 14000 + i * 300, chars: 14000 }));
   const state = {
-    app: { name: 'Koode', version: '0.1.0', platform: 'darwin', dataDir: '/Users/you/Library/Application Support/Koode/data', packaged: true, keysEncrypted: true },
+    app: { name: 'Koode', version: '0.1.0', platform: 'darwin', dataDir: '/Users/you/Library/Application Support/Koode/data', packaged: true, keysEncrypted: true, standalone: false, madeAt: null, copy: { available: true, reason: '', chip: 'an Apple chip (M1 or newer)', minMacOS: '13' } },
     settings: { userName: 'Nikhil', model: 'claude-sonnet-5-5', transcriptionLanguage: 'ml-en', outputLanguage: 'English', useScreen: true, hideFromCapture: false, openAtLogin: false, captureSystemAudio: true, micDeviceId: 'default', autoSummary: true, activeModeId: 'board', focusFileId: null, shortcuts: {} },
     keys: { anthropic: true, elevenlabs: true },
     modes: [
@@ -74,6 +74,15 @@
       if (channel === 'session:start') { setTimeout(() => window.__emit('engine', { type: 'session:state', session: { state: 'listening', id: 's9', elapsedMs: 0, lines: [], partial: {}, mixed: false, wantsSystemAudio: !window.__noSystemAudio } }), 10); return Promise.resolve({ ok: true }); }
       if (channel === 'turn:screenshot') return Promise.resolve('data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#345"/><text x="20" y="100" fill="#fff" font-size="20">screenshot</text></svg>'));
       if (channel === 'keys:test') return Promise.resolve({ ok: true, message: 'Key works.' });
+      if (channel === 'copy:make') {
+        // Steps arrive one after another, then the answer the test has set (or a finished installer).
+        const answer = window.__copyAnswer || { ok: true, path: '/Users/you/Desktop/Koode Installer.dmg', name: 'Koode Installer.dmg', bytes: 142437862, keys: { anthropic: args[0].keys !== 'none', elevenlabs: args[0].keys !== 'none' }, modes: args[0].modeIds.length, files: 0 };
+        const steps = window.__copySteps || ['copy', 'program', 'sign', 'check', 'pack'];
+        return new Promise((resolve) => {
+          steps.forEach((step, i) => setTimeout(() => window.__emit('copy', { step }), 40 * (i + 1)));
+          setTimeout(() => resolve(answer), window.__copyHold || 40 * (steps.length + 1));
+        });
+      }
       if (channel === 'modes:save') { const m = { id: args[0].id || 'new1', name: args[0].name, context: args[0].context, files: [] }; if (!args[0].id) state.modes.push(m); else Object.assign(state.modes.find((x) => x.id === m.id), { name: m.name, context: m.context }); window.__emit('state', JSON.parse(JSON.stringify(state))); return Promise.resolve(m); }
       if (channel === 'shortcuts:set') { const s = state.shortcuts.find((x) => x.id === args[0].id); if (args[0].accel === undefined) { s.isDefault = true; } else { s.accel = args[0].accel; s.isDefault = false; } window.__emit('state', JSON.parse(JSON.stringify(state))); return Promise.resolve(state); }
       return Promise.resolve(true);

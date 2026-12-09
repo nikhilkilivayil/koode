@@ -1,6 +1,6 @@
 'use strict';
 
-// Settings window: General, AI & keys, Modes, Shortcuts, About.
+// Settings window: General, AI & keys, Modes, Shortcuts, Another Mac, About.
 
 (function initSettings() {
   const { h, icon, mark, keyCaps, eventToAccel } = window.K;
@@ -13,6 +13,7 @@
     ['keys', 'AI & keys', 'key'],
     ['modes', 'Modes', 'layers'],
     ['shortcuts', 'Shortcuts', 'keyboard'],
+    ['copy', 'Another Mac', 'laptop'],
     ['about', 'About', 'info'],
   ];
 
@@ -24,8 +25,13 @@
   let micDevices = [];
   let fileErrors = [];
   const keyStatus = {}; // name -> { ok, message }
+  // Another Mac: what goes into the installer, and how making it is going.
+  const copyWants = { keys: null, other: { anthropic: '', elevenlabs: '' }, modes: new Set() };
+  const copyRun = { busy: false, step: null, result: null };
 
   const mac = () => state.app.platform === 'darwin';
+  // A copy installed on another Mac does not make installers itself.
+  const pages = () => PAGES.filter(([id]) => id !== 'copy' || !state.app.standalone);
 
   // ---- small builders ---------------------------------------------------------
 
@@ -77,7 +83,7 @@
   function renderSide() {
     side.replaceChildren(
       h('div', { class: 'brand' }, h('span', { html: mark(24) }), 'Koode'),
-      ...PAGES.map(([id, label, iconName]) => h('button', {
+      ...pages().map(([id, label, iconName]) => h('button', {
         class: `nav ${page === id ? 'on' : ''}`, type: 'button', onclick: () => show(id),
       }, h('span', { html: icon(iconName, 17) }), label)),
       h('div', { class: 'spacer' }),
@@ -431,6 +437,144 @@
     api.invoke('shortcuts:set', { id, accel });
   }, true);
 
+  // ---- Another Mac -----------------------------------------------------------------
+
+  const COPY_STEPS = [
+    ['copy', 'Copying Koode'],
+    ['program', 'Putting the program inside'],
+    ['sign', 'Signing the copy'],
+    ['check', 'Checking the copy'],
+    ['pack', 'Packing the installer'],
+  ];
+
+  // The steps and the result appear under the button, which can be at the
+  // very bottom of the window: they are brought into view.
+  function showEndOfPage() {
+    requestAnimationFrame(() => { main.scrollTop = main.scrollHeight; });
+  }
+
+  async function makeInstaller() {
+    if (copyRun.busy) return;
+    copyRun.busy = true;
+    copyRun.step = null;
+    copyRun.result = null;
+    render();
+    showEndOfPage();
+    const wanted = { keys: copyWants.keys, modeIds: [...copyWants.modes] };
+    if (copyWants.keys === 'other') wanted.otherKeys = { ...copyWants.other };
+    const result = await api.invoke('copy:make', wanted);
+    copyRun.busy = false;
+    copyRun.step = null;
+    // Closing the save window without choosing a place is not a failure.
+    copyRun.result = result && result.canceled ? null : result;
+    if (result && result.ok) copyWants.other = { anthropic: '', elevenlabs: '' };
+    if (page === 'copy') {
+      render();
+      if (copyRun.result) showEndOfPage();
+    }
+  }
+
+  function otherKeyInput(name, label) {
+    const input = h('input', {
+      type: 'password', autocomplete: 'off', spellcheck: 'false', 'data-copy-key': name,
+      'aria-label': `${label} key for the other Mac`, placeholder: `${label} key for the other Mac`,
+    });
+    input.value = copyWants.other[name];
+    input.addEventListener('input', () => { copyWants.other[name] = input.value; });
+    return input;
+  }
+
+  function renderCopy() {
+    const info = state.app.copy || { available: false, reason: '' };
+    const anySaved = state.keys.anthropic || state.keys.elevenlabs;
+    if (!copyWants.keys) copyWants.keys = anySaved ? 'mine' : 'none';
+    // A mode that was deleted since it was ticked no longer goes along.
+    for (const id of [...copyWants.modes]) {
+      if (!state.modes.some((m) => m.id === id)) copyWants.modes.delete(id);
+    }
+    // General is on every Mac already; it goes along only for the files it holds.
+    const modes = state.modes.filter((m) => !m.locked || (m.files || []).length);
+    const busy = copyRun.busy;
+    const result = copyRun.result;
+
+    const keyChoice = select([
+      { id: 'mine', label: 'The keys saved on this Mac' },
+      { id: 'other', label: 'Other keys, made for that Mac' },
+      { id: 'none', label: 'No keys' },
+    ], copyWants.keys, (value) => { copyWants.keys = value; render(); }, 'Keys for the other Mac');
+    keyChoice.disabled = busy;
+
+    const keysCard = h('div', { class: 'card' },
+      item('API keys', copyWants.keys === 'none'
+        ? 'Koode on the other Mac will ask for keys in Settings › AI & keys.'
+        : 'Koode on the other Mac works at once, on these keys. What it uses is billed to the account the keys belong to.',
+      keyChoice),
+      copyWants.keys === 'other' ? h('div', { class: 'block otherkeys' },
+        otherKeyInput('anthropic', 'Anthropic (Claude)'),
+        otherKeyInput('elevenlabs', 'ElevenLabs'),
+        h('div', { class: 'help' }, 'These go into the installer only. The keys this Mac uses stay as they are.')) : null);
+
+    const modesCard = h('div', { class: 'card' },
+      modes.length ? modes.map((m) => {
+        const count = (m.files || []).length;
+        const control = toggle(copyWants.modes.has(m.id), (on) => {
+          if (on) copyWants.modes.add(m.id);
+          else copyWants.modes.delete(m.id);
+        }, { disabled: busy, label: `Send the mode ${m.name}` });
+        return item(m.name, count ? `Instructions and ${count} reference ${count === 1 ? 'file' : 'files'}` : 'Instructions', control);
+      }) : item('No modes of your own yet', 'The other Mac starts with the same starter modes this one did.'));
+
+    const button = h('button', { class: 'btn primary', type: 'button', disabled: busy || !info.available, onclick: makeInstaller },
+      h('span', { html: icon('export', 14) }), busy ? 'Making the installer…' : 'Make installer…');
+
+    const progress = busy ? h('div', { class: 'card steps' }, COPY_STEPS.map(([id, label], index) => {
+      const at = COPY_STEPS.findIndex(([step]) => step === copyRun.step);
+      const done = at > index;
+      return h('div', { class: `step ${done ? 'done' : ''} ${at === index ? 'now' : ''}`, 'data-step': id },
+        h('span', { class: 'dot', html: done ? icon('check', 12) : '' }), label);
+    })) : null;
+
+    let outcome = null;
+    if (result && result.ok) {
+      // Counted the way Finder counts, in millions of bytes.
+      const size = result.bytes ? ` (${Math.round(result.bytes / 1e6)} MB)` : '';
+      const holdsKeys = result.keys && (result.keys.anthropic || result.keys.elevenlabs);
+      outcome = h('div', { class: 'card done' },
+        item(`${result.name}${size} is ready`,
+          holdsKeys ? 'It holds the keys. Delete the file once Koode is on the other Mac.' : 'It holds no keys.',
+          h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('copy:reveal') }, h('span', { html: icon('folder', 14) }), 'Show in Finder')),
+        h('div', { class: 'block' },
+          h('div', { class: 'name' }, 'On the other Mac'),
+          h('ol', { class: 'todo' },
+            h('li', {}, 'Get the file there (AirDrop or a USB drive), open it, and drag Koode onto Applications.'),
+            h('li', {}, 'Open Koode from Applications. If macOS says it could not verify Koode, click Done, then open System Settings › Privacy & Security, scroll down and click Open Anyway. It asks once; the button is there for about an hour after Koode was first opened.'),
+            h('li', {}, 'Press Listen. Allow the Microphone and Screen & System Audio Recording when macOS asks, then quit Koode and open it again.'))));
+    } else if (result && !result.ok) {
+      // Which step stopped, in the words the steps are shown in, then what the Mac said.
+      const stopped = COPY_STEPS.find(([id]) => id === result.step);
+      outcome = h('div', { class: 'errors' },
+        stopped ? `${stopped[1]} did not finish. ` : '',
+        result.message || 'The installer could not be made.');
+    }
+
+    return h('div', { class: 'page' },
+      h('h1', {}, 'Another Mac'),
+      h('p', { class: 'lead' }, 'Make an installer that puts Koode on another Mac like any other app, set up and ready.'),
+      h('h2', {}, 'Keys'),
+      keysCard,
+      copyWants.keys !== 'none' ? h('p', { class: 'footnote caution' },
+        'The installer holds these keys. Anyone who gets the file can use them, and the account they belong to pays. Give it only to people you trust and never put it online. Keys made just for the other Mac, with a spending limit, are the safer choice: they can be cancelled without touching this Mac.') : null,
+      h('h2', {}, 'Modes that go along'),
+      modesCard,
+      h('p', { class: 'footnote' }, 'The settings under General and AI & keys go along too. History, your name and the microphone choice stay on this Mac.'),
+      h('div', { class: 'make' }, button,
+        h('span', { class: 'help' }, info.available
+          ? `For a Mac with ${info.chip} and macOS ${info.minMacOS} or newer. Takes about a minute.`
+          : info.reason)),
+      progress,
+      outcome);
+  }
+
   // ---- About ------------------------------------------------------------------------
 
   function renderAbout() {
@@ -442,7 +586,9 @@
         item('Questions and screenshots', 'Sent to Anthropic when you ask, together with the mode instructions, the chosen reference text and the recent transcript.'),
         item('Call audio', 'Sent to ElevenLabs for transcription while a session is running. Silence is not sent.'),
         item('Sessions, modes and files', 'Kept only on this computer, in the folder below.',
-          h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('data:open') }, h('span', { html: icon('folder', 14) }), 'Open folder'))),
+          h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('data:open') }, h('span', { html: icon('folder', 14) }), 'Open folder')),
+        item('Diagnostics log', 'Technical events only: connections, permissions and errors. Never what was said, asked or answered.',
+          h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('log:show') }, 'Show'))),
       h('p', { class: 'path' }, state.app.dataDir),
       h('h2', {}, 'Permissions on this Mac'),
       h('div', { class: 'card' },
@@ -452,7 +598,9 @@
           h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('permission:open', 'screen') }, 'Open'))),
       h('h2', {}, 'A note on recording'),
       h('p', { class: 'footnote' }, 'Tell the people on a call that it is being transcribed where the law or your agreement with them requires it.'),
-      h('p', { class: 'footnote' }, `Koode ${state.app.version}`));
+      h('p', { class: 'footnote' }, state.app.standalone && state.app.madeAt
+        ? `Koode ${state.app.version}, installed from a copy made on ${new Date(state.app.madeAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`
+        : `Koode ${state.app.version}`));
   }
 
   // ---- render -----------------------------------------------------------------------
@@ -460,7 +608,8 @@
   function render() {
     if (!state) return;
     renderSide();
-    const builders = { general: renderGeneral, keys: renderKeys, modes: renderModes, shortcuts: renderShortcuts, about: renderAbout };
+    if (!pages().some(([id]) => id === page)) page = 'general';
+    const builders = { general: renderGeneral, keys: renderKeys, modes: renderModes, shortcuts: renderShortcuts, copy: renderCopy, about: renderAbout };
     main.replaceChildren(builders[page]());
   }
 
@@ -474,7 +623,9 @@
     // A slider saves on every step. Rebuilding the page would take it out from
     // under the pointer in the middle of a drag.
     const sliding = !first && active && active.tagName === 'INPUT' && active.type === 'range';
-    if (typing || sliding) {
+    // A key being pasted for the other Mac stays under the caret too.
+    const pasting = !first && page === 'copy' && active && active.dataset && Boolean(active.dataset.copyKey);
+    if (typing || sliding || pasting) {
       renderSide();
       return;
     }
@@ -489,6 +640,11 @@
   api.on('state', onState);
   api.on('command', (command) => {
     if (command.name === 'showPage' && PAGES.some(([id]) => id === command.page)) show(command.page);
+  });
+  api.on('copy', (event) => {
+    if (!copyRun.busy || !event || !event.step) return;
+    copyRun.step = event.step;
+    if (page === 'copy') render();
   });
   api.invoke('state:get').then(async (initial) => {
     onState(initial);
