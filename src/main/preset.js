@@ -23,7 +23,7 @@ const KEY_NAMES = ['anthropic', 'elevenlabs'];
 // it uses and the user's name belong to one Mac and stay there.
 const CARRIED_SETTINGS = [
   'model', 'transcriptionLanguage', 'outputLanguage', 'useScreen', 'captureSystemAudio',
-  'autoSummary', 'repairScript', 'panelOpacity', 'shortcuts',
+  'autoSummary', 'repairScript', 'panelOpacity', 'shortcuts', 'usdToInr',
 ];
 
 function sealKey(salt) {

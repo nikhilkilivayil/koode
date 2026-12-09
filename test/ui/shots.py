@@ -348,7 +348,7 @@ with sync_playwright() as p:
     sp.set_viewport_size({'width': 940, 'height': 680})
     watch(sp)
     sp.add_init_script(mock)
-    for name in ['general', 'keys', 'modes', 'shortcuts', 'copy', 'about']:
+    for name in ['general', 'keys', 'usage', 'modes', 'shortcuts', 'copy', 'about']:
         sp.goto(settings + '#' + name)
         sp.wait_for_selector('h1')
         sp.wait_for_timeout(250)
@@ -392,6 +392,78 @@ with sync_playwright() as p:
     saved = [c for c in sp.evaluate('window.__calls') if c[0] == 'modes:save']
     assert saved and saved[-1][1]['context'] == 'New instructions for this mode.', saved
     assert sp.evaluate("document.activeElement.id") == 'mode-context', 'typing focus is kept across autosave'
+
+    # Usage: what was used on the two keys, in rupees, by stretch of time.
+    def cells(row):
+        return sp.locator('.spend tbody tr').nth(row).locator('td').all_inner_texts()
+    sp.goto(settings + '#usage')
+    sp.wait_for_selector('.spend')
+    assert sp.locator('h1').inner_text() == 'Usage' and sp.locator('.nav.on').inner_text() == 'Usage'
+    assert 'Counted on this Mac since' in sp.locator('.lead').inner_text() and '2026' in sp.locator('.lead').inner_text()
+    heads = [t.upper() for t in sp.locator('.spend th').all_inner_texts()]
+    assert heads[1:3] == ['TODAY', 'THIS MONTH'] and heads[3].startswith('SINCE '), heads
+    # 93 rupees to the dollar. Today: Claude $0.2162, audio 7,601 s at $0.22 an hour.
+    assert cells(0) == ['Claude', '₹20.11', '₹72.50', '₹72.50'], cells(0)
+    assert cells(1) == ['ElevenLabs', '₹43.20', '₹122.36', '₹122.36'], cells(1)
+    total = cells(2)
+    assert total[0] == 'Total' and total[1].split() == ['₹63.31', '$0.68'] and total[3].split() == ['₹194.86', '$2.10'], total
+    # What it went on, for everything counted: each kind of request and the audio, with its amount.
+    assert sp.locator('.headrow select').input_value() == 'all'
+    rows = sp.locator('.page .card .item').all_inner_texts()
+    assert any(r.startswith('Answers') and '5 questions: 32K tokens in, 21K out' in r and '₹23.92' in r for r in rows), rows
+    assert any(r.startswith('Call notes') and '5 sets of notes: 220K tokens in, 8K out' in r and '₹48.43' in r for r in rows), rows
+    assert any(r.startswith('Script fixing') and '14 lines' in r and '₹0.19' in r for r in rows), rows
+    assert any(r.startswith('Key checks') and '1 check:' in r and 'under ₹0.01' in r for r in rows), rows
+    assert any(r.startswith('Live transcription') and '5 h 59 min of audio: your side 3 h 28 min, the other side 2 h 31 min' in r and '₹122.36' in r for r in rows), rows
+    assert 'Claude Sonnet 5.5 ₹72.32' in sp.locator('.page h3 .models').inner_text() and 'Claude Haiku 5.5 ₹0.19' in sp.locator('.page h3 .models').inner_text()
+    notes = ' '.join(sp.locator('.footnote').all_inner_texts())
+    assert 'list prices of' in notes and '$0.22 for an hour of audio' in notes and 'Counted on this Mac only' in notes and "comes from Koode's log" in notes, notes
+    shot(sp, '26-settings-usage')
+    # Today only: no answers were asked for today, so that row is gone.
+    sp.select_option('.headrow select', 'today')
+    rows = sp.locator('.page .card .item').all_inner_texts()
+    assert not any(r.startswith('Answers') for r in rows) and any(r.startswith('Call notes') and '2 sets of notes' in r for r in rows), rows
+    assert any('2 h 7 min of audio' in r for r in rows), rows
+    # The rupee rate is the user's to set; every amount follows it.
+    rate = sp.locator('input.rate')
+    assert rate.input_value() == '93'
+    rate.fill('100')
+    sp.evaluate("__emit('state', __state)")
+    sp.wait_for_timeout(60)
+    assert sp.evaluate("document.activeElement.classList.contains('rate')"), 'the rate is not taken away while it is typed'
+    rate.press('Enter')
+    sp.wait_for_timeout(120)
+    assert ['settings:set', {'usdToInr': 100}] in sp.evaluate('window.__calls')
+    assert cells(0)[1:] == ['₹21.62', '₹77.96', '₹77.96'], cells(0)
+    assert sp.locator('input.rate').input_value() == '100'
+    # Fresh figures arrive while the page is open.
+    sp.evaluate("() => { __usage.periods.today.usd += 1; __usage.periods.today.claude.usd += 1; __emit('usage', __usage); }")
+    sp.wait_for_timeout(60)
+    assert cells(0)[1] == '₹121.62', cells(0)
+    # The ElevenLabs plan is asked for only when the button is pressed.
+    assert not any(c[0] == 'usage:plan' for c in sp.evaluate('window.__calls'))
+    sp.locator('.btnrow .btn', has_text='Check plan').click()
+    sp.wait_for_selector('text=Creator plan')
+    plan = sp.locator('.item', has_text='ElevenLabs').last.inner_text()
+    assert 'Creator plan: 41,200 of 1,00,000 credits used (41%), starts afresh on' in plan, plan
+    sp.evaluate("window.__planAnswer = { ok: false, message: 'This key may transcribe, but it is not allowed to read the account. The usage page shows what it would have.' }")
+    sp.locator('.btnrow .btn', has_text='Check plan').click()
+    sp.wait_for_selector('text=is not allowed to read the account')
+    sp.locator('.btn', has_text='Open billing page').click()
+    sp.locator('.btn', has_text='Open usage page').click()
+    opened = [c[1] for c in sp.evaluate('window.__calls') if c[0] == 'open:external']
+    assert opened[-2:] == ['https://platform.claude.com/spending/billing', 'https://elevenlabs.io/app/usage'], opened
+    sp.locator('.headrow select').select_option('all')
+    shot(sp, '27-settings-usage-plan')
+    # Before anything was counted the page says so instead of showing a table of zeros' detail.
+    sp.evaluate("""() => {
+      const none = { usd: 0, claude: { usd: 0, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unpriced: 0, kinds: {}, models: {} }, audio: { usd: 0, seconds: 0, me: 0, them: 0 } };
+      __emit('usage', { since: null, imported: null, prices: __usage.prices, periods: { today: none, month: none, all: none } });
+    }""")
+    sp.wait_for_timeout(60)
+    assert 'Nothing counted yet' in sp.locator('.page').inner_text() and cells(2)[1].split() == ['₹0.00', '$0.00']
+    assert sp.locator('.spend th').last.inner_text().upper() == 'SO FAR'
+    sp.evaluate("() => { __state.settings.usdToInr = 93; __emit('state', __state); }")
 
     # Another Mac: choosing what goes into the installer, making it, and what is shown after.
     def copy_calls():

@@ -112,11 +112,22 @@ Bar-ഉം അതിന് താഴെ തുറക്കുന്ന എല്
 
 Bar-ലെ കണ്ണ് ബട്ടൺ അമർത്തിയാൽ Koode screen share-ലും recording-ലും കാണില്ല; Dock, menu bar icons-ഉം മറയും. തിരികെ കൊണ്ടുവരാൻ `⌘ \`. ആദ്യം Google Meet / Zoom-ൽ സ്വന്തമായി ഒരു test share ചെയ്ത് ഉറപ്പിക്കുക.
 
+### എത്ര ചെലവായി (Usage)
+
+Settings › **Usage**-ൽ Koode നിങ്ങളുടെ keys-ൽ എത്ര ഉപയോഗിച്ചു, അതിന് എത്ര രൂപ ആയി എന്ന് കാണാം: Claude, ElevenLabs, ആകെ; ഇന്ന്, ഈ മാസം, കണക്ക് തുടങ്ങിയത് മുതൽ. താഴെ "What it went on"-ൽ അത് എന്തിനൊക്കെ പോയി എന്നും ഉണ്ട്: ഉത്തരങ്ങൾ (Answers), call notes, script fixing (transcript-ലെ വരികൾ ശരിയായ ലിപിയിലാക്കൽ), key checks, live transcription (നിങ്ങളുടെ വശം, മറുവശം).
+
+- **എങ്ങനെ കണക്കാക്കുന്നു:** Claude-ലേക്കുള്ള ഓരോ request-നും Claude തന്നെ മറുപടിയോടൊപ്പം അയക്കുന്ന tokens-ന്റെ എണ്ണം, ElevenLabs-ലേക്ക് അയച്ച audio-യുടെ നീളം. ഇവയെ അതത് service-ന്റെ list price കൊണ്ട് ഗുണിച്ച് dollar-ൽ, പിന്നെ രൂപയിൽ. ഇത് ഒരു കണക്കുകൂട്ടലാണ്, bill അല്ല: tax-ഉം bank-ന്റെ conversion charge-ഉം ഇതിലില്ല, അതുകൊണ്ട് card-ൽ വരുന്ന തുക അല്പം കൂടാം. ElevenLabs plan-ൽ ഉൾപ്പെട്ട മണിക്കൂറുകൾ ഉണ്ടെങ്കിൽ അവിടെ വരുന്ന തുക കുറയാം.
+- **രൂപ:** അതേ page-ലെ "Rupees for one US dollar" (തുടക്കത്തിൽ ₹93). നിങ്ങളുടെ card-ന് കിട്ടുന്ന rate അവിടെ കൊടുത്താൽ എല്ലാ തുകയും അതനുസരിച്ച് മാറും.
+- **ഈ Mac മാത്രം:** ഈ Mac-ലെ Koode ഉപയോഗിച്ചത് മാത്രമാണ് ഇവിടെ. അതേ keys ഉള്ള മറ്റൊരു Mac-ലെ Koode അതിന്റെ കണക്ക് ആ Mac-ൽ വെക്കും. Account-ൽ ആകെ എത്ര ആയി എന്നത് അതത് service-ന്റെ page-ലാണ്: **Open billing page** (Claude), **Open usage page** (ElevenLabs; അവിടെ ഓരോ API key-ക്കും വേർതിരിച്ച് കാണാം). **Check plan** അമർത്തിയാൽ ElevenLabs plan-ൽ ഈ മാസം എത്ര credits തീർന്നു എന്ന് Koode തന്നെ ചോദിച്ച് കാണിക്കും.
+- **പഴയ ഉപയോഗം:** ഈ page വരുന്നതിന് മുമ്പുള്ളത് `logs/koode.log`-ൽ ബാക്കിയുള്ളതിൽ നിന്ന് ഒരു തവണ എടുക്കും (script fixing ഒഴികെ; അതിന്റെ എണ്ണം log-ൽ ഇല്ല).
+- വില മാറിയാൽ തിരുത്തേണ്ടത് `src/main/prices.js`. പഴയ ദിവസങ്ങളുടെ കണക്ക് അന്നത്തെ വിലയിൽ തന്നെ നിൽക്കും.
+
 ## Data എവിടെ
 
 - ചോദ്യങ്ങളും screenshots-ഉം: Anthropic-ലേക്ക്.
 - Call audio: ElevenLabs-ലേക്ക് (നിശബ്ദത അയക്കില്ല).
 - Sessions, modes, ഫയലുകൾ, keys: ഈ Mac-ൽ മാത്രം, `~/Library/Application Support/Koode/data`. Keys macOS Keychain കൊണ്ട് encrypt ചെയ്താണ് സൂക്ഷിക്കുന്നത്.
+- ഉപയോഗത്തിന്റെ കണക്ക് (Settings › Usage): അതേ folder-ലെ `usage.json`. അതിൽ ദിവസം തിരിച്ചുള്ള tokens-ന്റെ എണ്ണവും audio-യുടെ നീളവും തുകയും മാത്രം; സംസാരിച്ചതോ ചോദിച്ചതോ അതിലില്ല.
 - മറ്റൊരു Mac-നുള്ള installer ഉണ്ടാക്കുമ്പോൾ മാത്രം, നിങ്ങൾ തിരഞ്ഞെടുത്ത keys-ഉം modes-ഉം ആ file-ലേക്ക് പോകും (മുകളിലെ "മറ്റൊരു Mac-ൽ install ചെയ്യാൻ" കാണുക).
 
 നിയമമോ നിങ്ങളുടെ ധാരണയോ ആവശ്യപ്പെടുന്നിടത്ത്, call transcribe ചെയ്യുന്നുണ്ടെന്ന് മറുവശത്തുള്ളവരോട് പറയുക.
@@ -140,12 +151,14 @@ npm start            # dev mode (system audio capture ഇല്ലാതെ)
 npm test             # unit tests
 python3 test/ui/shots.py /tmp/shots   # pages in headless Chromium + screenshots (Playwright വേണം)
 test/smoke/run.sh    # മുഴുവൻ app, stand-in services കൊണ്ട്
+test/smoke/standalone.sh   # മറ്റൊരു Mac-ൽ install ചെയ്ത copy ആയി
+test/smoke/earlier.sh      # പഴയ പതിപ്പ് ഉപയോഗിച്ച Mac-ലെ ആദ്യ തുടക്കം: log-ൽ നിന്ന് ഉപയോഗത്തിന്റെ കണക്ക് എടുക്കൽ
 npm run package      # dist/Koode-darwin-<arch>/Koode.app (പുറംചട്ട; മാറ്റമില്ലെങ്കിൽ ഒന്നും ചെയ്യില്ല)
 node scripts/package.mjs --force   # പുറംചട്ട നിർബന്ധമായി വീണ്ടും build ചെയ്യാൻ
 ```
 
 ഘടന:
 
-- `src/main/` — main process: `main.js` (windows, tray, shortcuts, IPC), `engine.js` (chat, live session, summary), `llm.js` (Anthropic streaming), `stt.js` (ElevenLabs realtime), `context.js` (prompts, file retrieval), `store.js` (local data), `extract.js` (file text), `capture.js` (screenshot).
+- `src/main/` — main process: `main.js` (windows, tray, shortcuts, IPC), `engine.js` (chat, live session, summary), `llm.js` (Anthropic streaming), `stt.js` (ElevenLabs realtime), `context.js` (prompts, file retrieval), `store.js` (local data), `extract.js` (file text), `capture.js` (screenshot), `usage.js` (ഉപയോഗത്തിന്റെ കണക്ക്), `prices.js` (വിലകൾ), `copy.js` / `preset.js` (മറ്റൊരു Mac-നുള്ള installer).
 - `src/preload/preload.js` — pages-നും main process-നും ഇടയിലെ ഏക പാലം.
 - `src/renderer/` — bar (`overlay.*`), settings (`settings.*`), audio capture (`audio.js`).

@@ -8,7 +8,7 @@ const { EventEmitter } = require('node:events');
 const { Store } = require('../src/main/store');
 const { Engine, looksLikeEcho, SUMMARY_MAX_TOKENS, ANSWER_MAX_TOKENS } = require('../src/main/engine');
 
-function setup({ keys = { anthropic: 'a', elevenlabs: 'e' }, reply = 'Answer.' } = {}) {
+function setup({ keys = { anthropic: 'a', elevenlabs: 'e' }, reply = 'Answer.', meter = null } = {}) {
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'koode-engine-')));
   store.setKeys(keys);
   const calls = [];
@@ -24,12 +24,15 @@ function setup({ keys = { anthropic: 'a', elevenlabs: 'e' }, reply = 'Answer.' }
     store,
     SttStream: FakeStt,
     now: () => clock,
+    meter,
     captureScreen: async () => ({ data: 'SHOT', mediaType: 'image/jpeg', width: 10, height: 10 }),
     streamMessage: async (request) => {
       calls.push(request);
       const text = typeof reply === 'function' ? reply(request) : reply;
       if (text instanceof Error) throw text;
       if (text && typeof text === 'object') {
+        // As the real client does: what was used is reported as the answer ends.
+        if (text.usage && request.onUsage) request.onUsage(text.usage);
         request.onText && request.onText(text.text, text.text);
         return text;
       }
@@ -350,4 +353,46 @@ test('a session with no speech for ten minutes is stopped and saved', async () =
   assert.equal(engine.sessionSnapshot().state, 'idle');
   assert.ok(events.some((e) => e.type === 'notice' && /10 minutes/.test(e.message)));
   assert.equal(store.getSession(started.id).transcript.length, 1);
+});
+
+test('everything asked of Claude and all audio sent out is metered, with what it was for', async () => {
+  const used = [];
+  const { store, engine, streams } = setup({
+    meter: (event) => used.push(event),
+    reply: (request) => {
+      const last = request.messages.at(-1).content;
+      if (typeof last === 'string' && last.startsWith('Line: ')) return { text: 'So, now we will continue in English.', usage: { input_tokens: 300, output_tokens: 20 } };
+      if (request.maxTokens === SUMMARY_MAX_TOKENS) return { text: '{"title": "A call", "summary": "- point"}', usage: { input_tokens: 5000, output_tokens: 400 } };
+      return { text: 'Answer.', usage: { input_tokens: 1200, cache_read_input_tokens: 800, output_tokens: 90 } };
+    },
+  });
+  store.setSettings({ transcriptionLanguage: 'ml-en', model: 'claude-opus-5-5' });
+
+  await engine.ask({ text: 'What now?', useScreen: false });
+  assert.deepEqual(used, [{ service: 'claude', kind: 'ask', model: 'claude-opus-5-5', usage: { input_tokens: 1200, cache_read_input_tokens: 800, output_tokens: 90 } }]);
+
+  engine.startSession();
+  const [me, them] = streams;
+  // The transcription client says how much audio went out, a stretch at a time.
+  me.options.onAudio(12.5);
+  them.options.onAudio(3);
+  me.emit('final', 'സോ, നൗ വി വിൽ കണ്ടിന്യൂ ഇൻ ഇംഗ്ലീഷ്.');
+  const { id } = await engine.stopSession();
+  await new Promise((resolve) => setTimeout(resolve, 30)); // the notes are written once the call has ended
+  assert.equal(store.getSession(id).title, 'A call');
+
+  assert.deepEqual(used.slice(1, 3), [
+    { service: 'elevenlabs', source: 'me', seconds: 12.5 },
+    { service: 'elevenlabs', source: 'them', seconds: 3 },
+  ]);
+  const claude = used.filter((event) => event.service === 'claude').map((event) => [event.kind, event.model, event.usage.input_tokens]);
+  assert.deepEqual(claude.sort(), [
+    ['ask', 'claude-opus-5-5', 1200],
+    ['repair', 'claude-haiku-5-5', 300],
+    ['summary', 'claude-opus-5-5', 5000],
+  ]);
+  // Without a meter the engine works as before.
+  const plain = setup({ reply: { text: 'Fine.', usage: { input_tokens: 1 } } });
+  await plain.engine.ask({ text: 'Hello?', useScreen: false });
+  assert.equal(plain.events.at(-1).type, 'turn:done');
 });

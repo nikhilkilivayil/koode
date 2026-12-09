@@ -13,7 +13,9 @@ const defaults = require('./defaults');
 const { Store } = require('./store');
 const { Engine } = require('./engine');
 const { streamMessage, testAnthropicKey } = require('./llm');
-const { SttStream, testElevenLabsKey } = require('./stt');
+const { SttStream, testElevenLabsKey, readElevenLabsPlan } = require('./stt');
+const { UsageLedger } = require('./usage');
+const { PRICES_AS_OF, CLAUDE_PRICES, ELEVENLABS_PER_HOUR } = require('./prices');
 const { captureScreen } = require('./capture');
 const { extractFile, SUPPORTED } = require('./extract');
 const { formatClock } = require('./context');
@@ -750,7 +752,7 @@ function broadcastState() {
 
 const SETTING_KEYS = new Set([
   'userName', 'model', 'transcriptionLanguage', 'outputLanguage', 'useScreen', 'hideFromCapture',
-  'openAtLogin', 'captureSystemAudio', 'micDeviceId', 'autoSummary', 'repairScript', 'panelOpacity',
+  'openAtLogin', 'captureSystemAudio', 'micDeviceId', 'autoSummary', 'repairScript', 'panelOpacity', 'usdToInr',
 ]);
 
 function updateSettings(patch) {
@@ -761,6 +763,11 @@ function updateSettings(patch) {
   if ('panelOpacity' in clean) {
     const value = Number(clean.panelOpacity);
     clean.panelOpacity = Number.isFinite(value) ? Math.min(1, Math.max(0.3, Math.round(value * 100) / 100)) : 0.62;
+  }
+  if ('usdToInr' in clean) {
+    // Rupees for one US dollar. Something that is not a sensible rate goes back to the usual one.
+    const value = Number(clean.usdToInr);
+    clean.usdToInr = Number.isFinite(value) && value >= 1 && value <= 1000 ? Math.round(value * 100) / 100 : defaults.DEFAULT_SETTINGS.usdToInr;
   }
   store.setSettings(clean);
   if ('hideFromCapture' in clean) applyCapturePrivacy();
@@ -794,6 +801,55 @@ function sessionMarkdown(record) {
     lines.push(`- [${formatClock(line.t)}] **${names[line.speaker] || 'Call'}:** ${line.text}`);
   }
   return `${lines.join('\n')}\n`;
+}
+
+// ---- usage -------------------------------------------------------------------
+// What Koode has used of Claude and ElevenLabs on this Mac, shown under
+// Settings › Usage (usage.js keeps the count, prices.js the prices).
+
+let usage = null;
+
+function usageState() {
+  return {
+    ...usage.summary(),
+    prices: { asOf: PRICES_AS_OF, audioPerHour: ELEVENLABS_PER_HOUR, known: Object.keys(CLAUDE_PRICES) },
+  };
+}
+
+function startUsage() {
+  usage = new UsageLedger(path.join(store.baseDir, 'usage.json'), {
+    onChange: () => {
+      if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('usage', usageState());
+    },
+  });
+  if (!usage.isNew) return null;
+  // Counting starts with this run. What the diagnostics log still holds from
+  // before is taken in once, so that the page does not open on zero: the log
+  // itself and whatever was put aside from it, oldest first.
+  //
+  // This has to come before the first line of this run goes into the log.
+  // Writing that line puts a long log aside (diag), over the one put aside
+  // before it, and with that the older part would be gone unread.
+  let names = [];
+  try {
+    names = fs.readdirSync(LOG_DIR).filter((name) => /^koode\.log(\.\d+)?$/.test(name));
+  } catch { /* no log folder yet */ }
+  const age = (name) => Number(name.split('.')[2] || 0);
+  let text = '';
+  for (const name of names.sort((a, b) => age(b) - age(a))) {
+    try {
+      text += `${fs.readFileSync(path.join(LOG_DIR, name), 'utf8')}\n`;
+    } catch { /* gone, or not to be read */ }
+  }
+  const taken = usage.importLog(text, { model: store.getSettings().model });
+  usage.flush();
+  return taken.claude || taken.audio ? taken : null;
+}
+
+function meter(event) {
+  if (!usage || !event) return;
+  if (event.service === 'claude') usage.addClaude(event);
+  else if (event.service === 'elevenlabs') usage.addAudio(event);
 }
 
 // ---- another Mac -------------------------------------------------------------
@@ -949,7 +1005,10 @@ function registerIpc() {
     try {
       if (name === 'anthropic') {
         if (!keys.anthropic) return { ok: false, message: 'No key saved yet.' };
-        await testAnthropicKey({ apiKey: keys.anthropic, model: store.getSettings().model });
+        const model = store.getSettings().model;
+        await testAnthropicKey({
+          apiKey: keys.anthropic, model, onUsage: (used) => meter({ service: 'claude', kind: 'test', model, usage: used }),
+        });
       } else {
         if (!keys.elevenlabs) return { ok: false, message: 'No key saved yet.' };
         await testElevenLabsKey({ apiKey: keys.elevenlabs });
@@ -1131,6 +1190,16 @@ function registerIpc() {
     else shell.openPath(LOG_DIR);
     return true;
   });
+  handle('usage:get', () => usageState());
+  handle('usage:plan', async () => {
+    const keys = store.getKeys();
+    if (!keys.elevenlabs) return { ok: false, message: 'No ElevenLabs key saved yet.' };
+    try {
+      return { ok: true, plan: await readElevenLabsPlan({ apiKey: keys.elevenlabs }) };
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
+  });
   handle('copy:make', (options) => makeCopy(options || {}));
   handle('copy:reveal', () => {
     if (lastCopy && fs.existsSync(lastCopy)) shell.showItemInFolder(lastCopy);
@@ -1151,6 +1220,7 @@ app.on('window-all-closed', () => { /* keep running in the menu bar */ });
 app.on('before-quit', () => {
   quitting = true;
   if (engine && engine.session) engine._saveNow();
+  if (usage) usage.flush();
 });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 
@@ -1159,6 +1229,8 @@ app.whenReady().then(() => {
     ? { encrypt: (text) => safeStorage.encryptString(text), decrypt: (buffer) => safeStorage.decryptString(buffer) }
     : {};
   store = new Store(path.join(app.getPath('userData'), 'data'), cipher);
+  // Before anything is written to the log; startUsage says why.
+  const usedBefore = startUsage();
   readPreset();
   diag('app:start', {
     version: APP_VERSION,
@@ -1173,12 +1245,14 @@ app.whenReady().then(() => {
     keysLocked: store.keysLocked(),
     ...permissionStatus(),
   });
+  if (usedBefore) diag('usage:import', usedBefore);
 
   engine = new Engine({
     store,
     streamMessage,
     SttStream,
     log: diag,
+    meter,
     captureScreen: async () => {
       try {
         const shot = await captureScreen({
@@ -1234,7 +1308,7 @@ app.whenReady().then(() => {
   if (process.env.KOODE_TEST_HOOK) {
     // Test driver: gets the internals and exercises the app.
     require(process.env.KOODE_TEST_HOOK)({
-      app, store, engine, openSettings, showOverlay, hideOverlay, runCommand, makeCopy,
+      app, store, engine, openSettings, showOverlay, hideOverlay, runCommand, makeCopy, usage,
       getOverlay: () => overlay,
       getPlacement: () => ({ ...place, barAt: { ...barAt }, passing, watching: Boolean(pointerTimer), mini, miniAt: miniAt && { ...miniAt } }),
       getSettingsWindow: () => settingsWin,

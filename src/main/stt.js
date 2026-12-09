@@ -9,6 +9,9 @@ const { EventEmitter } = require('node:events');
 const WS_URL = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
 const SAMPLE_RATE = 16000;
 const MAX_QUEUE = 48; // chunks kept while the socket is opening (~12 s)
+// The audio that went out is reported for counting (usage.js) whenever a
+// session with the service ends, and at least once for every minute of it.
+const REPORT_BYTES = 60 * SAMPLE_RATE * 2;
 const IDLE_CLOSE_MS = 30000; // close the socket after this long without audio
 const MAX_RETRIES = 4;
 const RECENT_MS = 1000; // how long sent audio is remembered
@@ -70,12 +73,15 @@ class SttStream extends EventEmitter {
   // Latin letters. The service keeps writing in the script of what came before
   // (spoken English right after Malayalam came back in Malayalam letters, seen
   // on real calls); a new session judges the language afresh.
-  constructor({ apiKey, language = 'auto', WebSocketImpl, label = '', log = null, freshPerUtterance = false }) {
+  // onAudio(seconds): told how much audio went to the service, a stretch at a time.
+  constructor({ apiKey, language = 'auto', WebSocketImpl, label = '', log = null, onAudio = null, freshPerUtterance = false }) {
     super();
     this.apiKey = apiKey;
     this.language = language;
     this.label = label;
     this.log = typeof log === 'function' ? log : () => {};
+    this.onAudio = typeof onAudio === 'function' ? onAudio : () => {};
+    this.unreported = 0; // bytes of audio sent to the service and not yet reported
     this.freshPerUtterance = Boolean(freshPerUtterance);
     this.recent = []; // the last second of audio sent, kept for a session change
     this.stats = { chunks: 0, bytes: 0, sockets: 0, partials: 0, finals: 0, rotations: 0 };
@@ -112,17 +118,35 @@ class SttStream extends EventEmitter {
     });
     if (this.ready && this.ws) {
       this.ws.send(message);
+      this._sent(pcm.length);
       if (this.freshPerUtterance) {
         const now = Date.now();
-        this.recent.push({ at: now, message });
+        this.recent.push({ at: now, message, bytes: pcm.length });
         while (this.recent.length && now - this.recent[0].at > RECENT_MS) this.recent.shift();
       }
     } else {
-      this.queue.push(message);
+      this.queue.push({ message, bytes: pcm.length });
       if (this.queue.length > MAX_QUEUE) this.queue.shift();
       if (!this.ws && !this.retryTimer) this._connect();
     }
     this._touchIdle();
+  }
+
+  // Audio that went out on the socket. What waited in the queue and was
+  // dropped never reached the service and is not counted; what is sent a
+  // second time after a session change is, because the service hears it twice.
+  _sent(bytes) {
+    this.unreported += bytes;
+    if (this.unreported >= REPORT_BYTES) this._report();
+  }
+
+  _report() {
+    if (!this.unreported) return;
+    const seconds = this.unreported / (SAMPLE_RATE * 2);
+    this.unreported = 0;
+    try {
+      this.onAudio(seconds);
+    } catch { /* counting never gets in the way of a call */ }
   }
 
   // Close this session and open the next one now, while nobody is speaking.
@@ -132,7 +156,7 @@ class SttStream extends EventEmitter {
     this.stats.rotations += 1;
     this.log('rotate');
     const now = Date.now();
-    const carry = this.recent.filter((entry) => now - entry.at <= CARRY_MS).map((entry) => entry.message);
+    const carry = this.recent.filter((entry) => now - entry.at <= CARRY_MS).map((entry) => ({ message: entry.message, bytes: entry.bytes }));
     this.recent = [];
     this._dropSocket();
     this.queue = carry;
@@ -143,6 +167,7 @@ class SttStream extends EventEmitter {
   // for a moment, then 'closed' fires.
   stop() {
     this.log('stop', { ...this.stats });
+    this._report();
     this.armed = false;
     clearTimeout(this.idleTimer);
     clearTimeout(this.retryTimer);
@@ -176,6 +201,7 @@ class SttStream extends EventEmitter {
   }
 
   _closeSocket() {
+    this._report();
     const ws = this.ws;
     this.ws = null;
     this.ready = false;
@@ -190,6 +216,7 @@ class SttStream extends EventEmitter {
   _fail(message) {
     if (this.dead) return;
     this.log('fatal', { message });
+    this._report();
     this.dead = true;
     this.armed = false;
     clearTimeout(this.idleTimer);
@@ -218,6 +245,7 @@ class SttStream extends EventEmitter {
   }
 
   _dropSocket() {
+    this._report();
     const ws = this.ws;
     this.ws = null;
     this.ready = false;
@@ -278,7 +306,10 @@ class SttStream extends EventEmitter {
         lastGoodVariant.set(this.language, this.variantIndex);
         this.log('ready', { variant: this.variantIndex, config: msg.config || null });
         this.emit('open', { model: variant.model_id, multilingual: Boolean(variant.multilang_mode) });
-        for (const queued of this.queue) ws.send(queued);
+        for (const queued of this.queue) {
+          ws.send(queued.message);
+          this._sent(queued.bytes);
+        }
         this.queue = [];
       } else if (type === 'partial_transcript') {
         this.stats.partials += 1;
@@ -380,4 +411,39 @@ async function testElevenLabsKey({ apiKey, fetchImpl = globalThis.fetch }) {
   return true;
 }
 
-module.exports = { SttStream, variantsFor, buildUrl, testElevenLabsKey, SAMPLE_RATE };
+// What the ElevenLabs account says about its plan: how much of this period's
+// allowance is used. It covers everything done on the account, on any Mac and
+// in any app, not Koode alone. A key limited to transcription may not read it.
+async function readElevenLabsPlan({ apiKey, fetchImpl = globalThis.fetch }) {
+  let response;
+  try {
+    response = await fetchImpl('https://api.elevenlabs.io/v1/user/subscription', { headers: { 'xi-api-key': apiKey } });
+  } catch {
+    throw new Error('Could not reach ElevenLabs. Check the internet connection.');
+  }
+  if (response.status === 401 || response.status === 403) {
+    let detail = '';
+    try {
+      detail = JSON.stringify(await response.json());
+    } catch { /* ignore */ }
+    if (/missing_permissions|permission/i.test(detail)) {
+      throw new Error('This key may transcribe, but it is not allowed to read the account. The usage page shows what it would have.');
+    }
+    throw new Error(FATAL.auth_error);
+  }
+  if (!response.ok) throw new Error(`ElevenLabs returned an error (${response.status}).`);
+  const body = await response.json();
+  const number = (value) => (value !== null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
+  const reset = number(body.next_character_count_reset_unix);
+  const extra = body.current_overage ? number(body.current_overage.amount) : null;
+  return {
+    tier: String(body.tier || ''),
+    status: String(body.status || ''),
+    used: number(body.character_count),
+    limit: number(body.character_limit),
+    resetAt: reset ? reset * 1000 : null,
+    overage: extra ? { amount: extra, currency: String(body.current_overage.currency || body.currency || 'usd').toUpperCase() } : null,
+  };
+}
+
+module.exports = { SttStream, variantsFor, buildUrl, testElevenLabsKey, readElevenLabsPlan, SAMPLE_RATE };

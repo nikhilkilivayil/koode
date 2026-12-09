@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS = {
   micDeviceId: 'default',
   autoSummary: true,
   repairScript: true, // rewrite English that arrives in Malayalam letters
+  usdToInr: 93, // rupees for one US dollar, for the amounts on the Usage page (about the rate of December 2026)
   activeModeId: 'general',
   focusFileId: null,
   overlayPosition: null, // { x, y } once the user has moved it

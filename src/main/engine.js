@@ -44,9 +44,13 @@ const ANSWER_MAX_TOKENS = 64000;
 
 class Engine extends EventEmitter {
   // log(event, data): optional sink for technical events (never what was said or asked).
-  constructor({ store, streamMessage, SttStream, captureScreen, now = Date.now, log = null }) {
+  // meter(event): optional sink for what was used of the two services, so that
+  //   it can be added up (usage.js): { service: 'claude', kind, model, usage }
+  //   or { service: 'elevenlabs', source, seconds }.
+  constructor({ store, streamMessage, SttStream, captureScreen, now = Date.now, log = null, meter = null }) {
     super();
     this.log = typeof log === 'function' ? log : () => {};
+    this.meter = typeof meter === 'function' ? meter : () => {};
     this.store = store;
     this.streamMessage = streamMessage;
     this.SttStream = SttStream;
@@ -61,6 +65,16 @@ class Engine extends EventEmitter {
 
   send(event) {
     this.emit('event', event);
+  }
+
+  // Every request to Claude goes through here, so that none goes uncounted.
+  // kind: 'ask' (an answer), 'summary' (the notes of a call) or 'repair' (a
+  // transcript line rewritten in the right script).
+  _claude(kind, request) {
+    return this.streamMessage({
+      ...request,
+      onUsage: (usage) => this.meter({ service: 'claude', kind, model: request.model, usage }),
+    });
   }
 
   // ---- state snapshots ----------------------------------------------------
@@ -182,7 +196,7 @@ class Engine extends EventEmitter {
     });
 
     try {
-      const result = await this.streamMessage({
+      const result = await this._claude('ask', {
         apiKey: this.store.getKeys().anthropic,
         model: settings.model,
         system,
@@ -229,6 +243,7 @@ class Engine extends EventEmitter {
       language: settings.transcriptionLanguage,
       label: source,
       log: (event, data) => this.log(`stt:${event}`, { source, ...data }),
+      onAudio: (seconds) => this.meter({ service: 'elevenlabs', source, seconds }),
       // Mixed-language calls: see SttStream for why each utterance starts afresh.
       freshPerUtterance: MIXED_LANGUAGES.has(settings.transcriptionLanguage),
     });
@@ -306,7 +321,7 @@ class Engine extends EventEmitter {
     const job = (async () => {
       try {
         const request = buildScriptRepairRequest(original);
-        const result = await this.streamMessage({
+        const result = await this._claude('repair', {
           apiKey: this.store.getKeys().anthropic,
           model: REPAIR_MODEL,
           system: request.system,
@@ -562,7 +577,7 @@ class Engine extends EventEmitter {
     }
     try {
       const request = buildSummaryRequest({ transcript: record.transcript, settings, modeName: record.modeName });
-      const result = await this.streamMessage({
+      const result = await this._claude('summary', {
         apiKey: this.store.getKeys().anthropic,
         model: settings.model,
         system: request.system,

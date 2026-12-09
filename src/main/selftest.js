@@ -39,7 +39,7 @@ const FILES = [
 // Parts of the program that load without Electron, and the packages they use.
 const MODULES = [
   './defaults', './store', './context', './placement', './script', './llm', './stt', './engine',
-  './extract', './preset', './copy',
+  './extract', './preset', './copy', './prices', './usage',
   'ws', 'jszip', 'mammoth',
 ];
 

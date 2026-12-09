@@ -189,6 +189,7 @@ h2 {
 select,
 input[type="text"],
 input[type="password"],
+input[type="number"],
 textarea {
   background: var(--ink-950);
   border: 1px solid var(--line-strong);
@@ -667,4 +668,103 @@ textarea::placeholder {
 
 .todo li + li {
   margin-top: 4px;
+}
+
+/* ---- usage ---- */
+
+.spend {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.spend th,
+.spend td {
+  padding: 11px 16px;
+  text-align: right;
+  vertical-align: top;
+}
+
+.spend th:first-child,
+.spend td:first-child {
+  text-align: left;
+}
+
+.spend th {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.spend td {
+  border-top: 1px solid var(--line);
+}
+
+.spend tr.total td {
+  font-weight: 620;
+}
+
+.spend .usd {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.headrow {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.headrow select {
+  margin-bottom: 8px;
+}
+
+.page h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 2px 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.page h3 .models {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.item .amount {
+  flex: none;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+input.rate {
+  flex: none;
+  width: 92px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The little arrows a number field brings add nothing to typing a rate. */
+input.rate::-webkit-outer-spin-button,
+input.rate::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.btnrow {
+  display: flex;
+  flex: none;
+  gap: 8px;
 }

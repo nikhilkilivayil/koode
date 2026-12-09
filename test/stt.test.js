@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { SttStream, variantsFor, buildUrl } = require('../src/main/stt');
+const { SttStream, variantsFor, buildUrl, readElevenLabsPlan, SAMPLE_RATE } = require('../src/main/stt');
 
 // A stand-in for the `ws` WebSocket: records what is sent, lets the test play the server.
 function fakeSocketClass() {
@@ -193,4 +193,86 @@ test('half a letter at the end of a live caption is dropped', () => {
   sockets[0].server({ message_type: 'partial_transcript', text: 'ഇവിടെ പറഞ്ഞൊക്കെ. �' });
   assert.deepEqual(partials, ['ഇവിടെ പറഞ്ഞൊക്കെ.']);
   stream.stop();
+});
+
+test('the audio that goes out is reported by its length: what was sent, when a session ends, and each minute', async () => {
+  const { FakeSocket, sockets } = fakeSocketClass();
+  const heard = [];
+  const stream = new SttStream({ apiKey: 'k', language: 'en', WebSocketImpl: FakeSocket, onAudio: (seconds) => heard.push(seconds) });
+  const second = SAMPLE_RATE * 2; // bytes in one second of audio
+  stream.start();
+
+  // Audio that waits for the session is counted when it goes out, not before.
+  stream.send(pcm(second));
+  stream.send(pcm(second / 2));
+  assert.deepEqual(heard, []);
+  sockets[0].server({ message_type: 'session_started' });
+  assert.equal(sockets[0].sent.length, 2);
+  stream.send(pcm(second * 2));
+  assert.deepEqual(heard, [], 'nothing is reported while under a minute has gone out');
+
+  // A long stretch is reported as it passes a minute.
+  for (let i = 0; i < 57; i += 1) stream.send(pcm(second));
+  assert.deepEqual(heard, [60.5]);
+  stream.send(pcm(second * 3));
+  stream.stop();
+  assert.deepEqual(heard, [60.5, 3]);
+  await tick(750);
+  assert.deepEqual(heard, [60.5, 3], 'closing the socket adds nothing more');
+  const sent = sockets[0].sent.filter((m) => m.audio_base_64).reduce((sum, m) => sum + Buffer.from(m.audio_base_64, 'base64').length, 0);
+  assert.equal(sent / second, 63.5, 'what was reported is what went to the service');
+});
+
+test('audio dropped before it could be sent is not counted, and audio sent twice is counted twice', async () => {
+  const { FakeSocket, sockets } = fakeSocketClass();
+  const heard = [];
+  const stream = new SttStream({ apiKey: 'k', language: 'ml-en', WebSocketImpl: FakeSocket, freshPerUtterance: true, onAudio: (seconds) => heard.push(seconds) });
+  const second = SAMPLE_RATE * 2;
+  stream.start();
+  // The socket never opens while 60 chunks arrive: only the last 48 are kept.
+  for (let i = 0; i < 60; i += 1) stream.send(pcm(second / 4));
+  sockets[0].server({ message_type: 'session_started' });
+  assert.equal(sockets[0].sent.length, 48);
+  // A Malayalam utterance ends: the session is changed, and the last moment is sent again to the new one.
+  stream.send(pcm(second / 4));
+  sockets[0].server({ message_type: 'committed_transcript', text: 'ശരി, നമുക്ക് തുടങ്ങാം.' });
+  assert.deepEqual(heard, [12.25], 'the first session: 48 kept chunks and one more');
+  assert.equal(sockets.length, 2);
+  sockets[1].server({ message_type: 'session_started' });
+  const again = sockets[1].sent.length;
+  assert.ok(again >= 1, 'the last moment went out again');
+  stream.stop();
+  assert.deepEqual(heard, [12.25, again / 4]);
+});
+
+test('the ElevenLabs plan is read from the account when the key may read it', async () => {
+  let asked;
+  const plan = await readElevenLabsPlan({
+    apiKey: 'el-key',
+    fetchImpl: async (url, init) => {
+      asked = { url, key: init.headers['xi-api-key'] };
+      return new Response(JSON.stringify({
+        tier: 'creator', character_count: 41200, character_limit: 100000, status: 'active', currency: 'usd',
+        next_character_count_reset_unix: 1798848000, current_overage: { amount: '0', currency: 'usd' },
+      }), { status: 200 });
+    },
+  });
+  assert.deepEqual(asked, { url: 'https://api.elevenlabs.io/v1/user/subscription', key: 'el-key' });
+  assert.deepEqual(plan, { tier: 'creator', status: 'active', used: 41200, limit: 100000, resetAt: 1798848000000, overage: null });
+
+  const over = await readElevenLabsPlan({
+    apiKey: 'k',
+    fetchImpl: async () => new Response(JSON.stringify({ tier: 'pro', character_count: 5, character_limit: 0, current_overage: { amount: '3.50', currency: 'usd' } }), { status: 200 }),
+  });
+  assert.deepEqual(over, { tier: 'pro', status: '', used: 5, limit: 0, resetAt: null, overage: { amount: 3.5, currency: 'USD' } });
+
+  // A key limited to transcription is told so, in words that say what to do.
+  const limited = () => readElevenLabsPlan({
+    apiKey: 'k',
+    fetchImpl: async () => new Response(JSON.stringify({ detail: { status: 'missing_permissions', message: 'The API key you used is missing the permission user_read' } }), { status: 401 }),
+  });
+  await assert.rejects(limited, /is not allowed to read the account/);
+  await assert.rejects(() => readElevenLabsPlan({ apiKey: 'k', fetchImpl: async () => new Response('{"detail":{"status":"invalid_api_key"}}', { status: 401 }) }), /key/i);
+  await assert.rejects(() => readElevenLabsPlan({ apiKey: 'k', fetchImpl: async () => { throw new Error('offline'); } }), /Could not reach ElevenLabs/);
+  await assert.rejects(() => readElevenLabsPlan({ apiKey: 'k', fetchImpl: async () => new Response('', { status: 500 }) }), /error \(500\)/);
 });

@@ -70,7 +70,7 @@ module.exports = async function standalone(k) {
     check('PDF, Word and PowerPoint files are read inside the copy', added.added.length === 3 && added.errors.length === 0, JSON.stringify(added));
 
     const nav = await settings.webContents.executeJavaScript('[...document.querySelectorAll(".nav")].map((n) => n.textContent)');
-    check('Settings has no “Another Mac” page in a copy', nav.length === 5 && !nav.includes('Another Mac'), nav.join(', '));
+    check('Settings has no “Another Mac” page in a copy', nav.length === 6 && nav.includes('Usage') && !nav.includes('Another Mac'), nav.join(', '));
     await settings.webContents.executeJavaScript('location.hash = "copy"');
     await wait(300);
     check('and asking for that page shows another one', await settings.webContents.executeJavaScript('document.querySelector("h1").textContent !== "Another Mac"'));
@@ -79,6 +79,10 @@ module.exports = async function standalone(k) {
     check('About says when the copy was made', await settings.webContents.executeJavaScript('[...document.querySelectorAll(".footnote")].some((p) => /installed from a copy made on/.test(p.textContent))'));
     const image = await settings.webContents.capturePage();
     fs.writeFileSync(path.join(OUT, '30-copy-about.png'), image.toPNG());
+
+    // A copy counts what it uses itself; nothing of the first Mac's count came along.
+    const counted = k.usage.summary();
+    check('the copy starts its own count of what is used', counted.since === null && counted.periods.all.usd === 0 && store.getSettings().usdToInr === 93);
 
     const refused = await k.makeCopy({ keys: 'none' });
     check('a copy does not make installers', refused.ok === false && /where Koode was set up|on a Mac/.test(refused.message), JSON.stringify(refused));

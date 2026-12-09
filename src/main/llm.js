@@ -73,6 +73,7 @@ async function streamMessage({
   maxTokens = 1024,
   signal,
   onText = () => {},
+  onUsage = null,
   fetchImpl = globalThis.fetch,
 }) {
   if (!apiKey) {
@@ -109,30 +110,41 @@ async function streamMessage({
   let text = '';
   let stopReason = null;
   const usage = {};
-  for await (const { event, data } of readSse(response.body)) {
-    let payload;
-    try {
-      payload = JSON.parse(data);
-    } catch {
-      continue;
+  try {
+    for await (const { event, data } of readSse(response.body)) {
+      let payload;
+      try {
+        payload = JSON.parse(data);
+      } catch {
+        continue;
+      }
+      if (event === 'content_block_delta' && payload.delta && payload.delta.type === 'text_delta') {
+        text += payload.delta.text;
+        onText(payload.delta.text, text);
+      } else if (event === 'message_start' && payload.message && payload.message.usage) {
+        Object.assign(usage, payload.message.usage);
+      } else if (event === 'message_delta') {
+        if (payload.delta && payload.delta.stop_reason) stopReason = payload.delta.stop_reason;
+        if (payload.usage) Object.assign(usage, payload.usage);
+      } else if (event === 'error') {
+        const err = payload.error || {};
+        throw new LlmError(friendlyError(0, err.type, err.message), { type: err.type });
+      }
     }
-    if (event === 'content_block_delta' && payload.delta && payload.delta.type === 'text_delta') {
-      text += payload.delta.text;
-      onText(payload.delta.text, text);
-    } else if (event === 'message_start' && payload.message && payload.message.usage) {
-      Object.assign(usage, payload.message.usage);
-    } else if (event === 'message_delta') {
-      if (payload.delta && payload.delta.stop_reason) stopReason = payload.delta.stop_reason;
-      if (payload.usage) Object.assign(usage, payload.usage);
-    } else if (event === 'error') {
-      const err = payload.error || {};
-      throw new LlmError(friendlyError(0, err.type, err.message), { type: err.type });
+  } finally {
+    // What the request used is reported once, also when the answer was stopped
+    // or broke off midway: it is billed all the same. (Then the count of what
+    // was written is the last one Claude sent, which can be short of the end.)
+    if (typeof onUsage === 'function' && Object.keys(usage).length) {
+      try {
+        onUsage({ ...usage });
+      } catch { /* counting never gets in the way of an answer */ }
     }
   }
   return { text, stopReason, usage };
 }
 
-async function testAnthropicKey({ apiKey, model, fetchImpl }) {
+async function testAnthropicKey({ apiKey, model, fetchImpl, onUsage }) {
   const result = await streamMessage({
     apiKey,
     model,
@@ -140,6 +152,7 @@ async function testAnthropicKey({ apiKey, model, fetchImpl }) {
     system: 'Reply with the single word OK.',
     messages: [{ role: 'user', content: 'ping' }],
     fetchImpl,
+    onUsage,
   });
   return Boolean(result.text.trim());
 }

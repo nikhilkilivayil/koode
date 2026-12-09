@@ -29,7 +29,11 @@ module.exports = async function smoke(k) {
     constructor(options) { super(); this.options = options; this.bytes = 0; this.blocks = 0; sttStreams.push(this); }
     start() {}
     send(pcm) { this.bytes += pcm.length; this.blocks += 1; }
-    stop() { setImmediate(() => this.emit('closed')); }
+    // As the real client does, it says how much audio went out.
+    stop() {
+      if (this.options.onAudio && this.bytes) this.options.onAudio(this.bytes / 32000);
+      setImmediate(() => this.emit('closed'));
+    }
   }
   engine.SttStream = FakeStt;
   engine.captureScreen = async () => ({
@@ -38,12 +42,17 @@ module.exports = async function smoke(k) {
   const llmCalls = [];
   engine.streamMessage = async (request) => {
     llmCalls.push(request);
-    if (request.maxTokens === SUMMARY_MAX_TOKENS) return { text: '{"title": "Smoke test call", "summary": "## Action items\\n- Check the build"}' };
+    // What each request used is reported the way the real client reports it.
+    if (request.maxTokens === SUMMARY_MAX_TOKENS) {
+      request.onUsage && request.onUsage({ input_tokens: 5000, output_tokens: 300 });
+      return { text: '{"title": "Smoke test call", "summary": "## Action items\\n- Check the build"}' };
+    }
     const text = '> Say hello first.\n\nThen ask about **timing**.';
     for (let i = 8; i <= text.length; i += 8) {
       await wait(15);
       request.onText && request.onText('', text.slice(0, i));
     }
+    request.onUsage && request.onUsage({ input_tokens: 1200, cache_read_input_tokens: 800, output_tokens: 90 });
     return { text };
   };
   store.setKeys({ anthropic: 'test-anthropic', elevenlabs: 'test-elevenlabs' });
@@ -210,7 +219,7 @@ module.exports = async function smoke(k) {
     });
     k.openSettings('copy');
     await wait(500);
-    check('Settings has the Another Mac page', await settings.webContents.executeJavaScript('document.querySelector("h1")?.textContent === "Another Mac" && [...document.querySelectorAll(".nav")].length === 6'));
+    check('Settings has the Another Mac page', await settings.webContents.executeJavaScript('document.querySelector("h1")?.textContent === "Another Mac" && [...document.querySelectorAll(".nav")].length === 7'));
     await snap(settings, '07-settings-another-mac');
     await settings.webContents.executeJavaScript('window.__steps = []; window.koode.on("copy", (e) => window.__steps.push(e.step)); true');
     const empty = await k.makeCopy({ keys: 'other', otherKeys: { anthropic: '  ' }, test: { run: standIn, bundle: shell, savePath: path.join(copyDir, 'none.dmg') } });
@@ -230,6 +239,44 @@ module.exports = async function smoke(k) {
     const copyLog = fs.readFileSync(path.join(process.env.KOODE_DATA_DIR, 'logs', 'koode.log'), 'utf8');
     check('the log notes the installer without the keys', /"event":"copy:done"/.test(copyLog) && !copyLog.includes('test-anthropic') && !copyLog.includes('test-elevenlabs'));
     check('the working folder is cleared away', workFolders() === workBefore, workFolders());
+
+    // Usage: what this run used was counted as it happened, and Settings shows it in rupees.
+    const inr = (usd) => `₹${(usd * 93).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const usedToday = k.usage.summary().periods.today;
+    const asked = usedToday.claude.kinds.ask || { calls: 0 };
+    const noted = usedToday.claude.kinds.summary || { calls: 0 };
+    check('answers, call notes and the audio of the call were counted as they were used',
+      asked.calls >= 2 && asked.cacheRead === asked.calls * 800 && noted.calls >= 1 && usedToday.audio.me > 0
+      && Math.abs(usedToday.claude.usd - (asked.calls * (1200 * 2 + 800 * 0.1 + 90 * 10) + noted.calls * (5000 * 2 + 300 * 10)) / 1e6) < 1e-9,
+      `${asked.calls} answers, ${noted.calls} notes, ${usedToday.audio.me.toFixed(1)} s of audio, $${usedToday.usd.toFixed(5)}`);
+    k.openSettings('usage');
+    await wait(600);
+    const spendRows = () => settings.webContents.executeJavaScript('[...document.querySelectorAll(".spend tbody tr")].map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent))');
+    let spend = await spendRows();
+    check('Settings › Usage shows today, this month and everything, in rupees',
+      await settings.webContents.executeJavaScript('document.querySelector("h1").textContent') === 'Usage'
+      && spend.length === 3 && spend[0][0] === 'Claude' && spend[0][1] === inr(usedToday.claude.usd) && spend[0][3] === inr(usedToday.claude.usd)
+      && spend[1][0] === 'ElevenLabs' && spend[1][1] === inr(usedToday.audio.usd)
+      // The total is the sum of the two lines as they are shown, to the paisa.
+      && spend[2][1] === `₹${((Math.round(usedToday.claude.usd * 9300) + Math.round(usedToday.audio.usd * 9300)) / 100).toFixed(2)}$${usedToday.usd.toFixed(2)}`, JSON.stringify(spend));
+    await snap(settings, '08-settings-usage');
+    // More is used while the page is open: an hour of the other side's audio, 22 cents.
+    engine.meter({ service: 'elevenlabs', source: 'them', seconds: 3600 });
+    await wait(2100);
+    spend = await spendRows();
+    check('the page follows what is used while it is open', spend[1][1] === inr(usedToday.audio.usd + 0.22), JSON.stringify(spend[1]));
+    await settings.webContents.executeJavaScript(`(() => {
+      const rate = document.querySelector('input.rate');
+      rate.focus(); rate.value = '100'; rate.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await wait(400);
+    spend = await spendRows();
+    check('the rupee rate can be set, and is kept', store.getSettings().usdToInr === 100
+      && spend[1][1] === `₹${((usedToday.audio.usd + 0.22) * 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, JSON.stringify(spend[1]));
+    await settings.webContents.executeJavaScript('window.koode.invoke("settings:set", { usdToInr: "nonsense" })');
+    check('a rate that is not a number goes back to the usual one', store.getSettings().usdToInr === 93);
+    const usageFile = path.join(process.env.KOODE_DATA_DIR, 'data', 'usage.json');
+    check('the count is kept in the data folder', fs.existsSync(usageFile) && JSON.parse(fs.readFileSync(usageFile, 'utf8')).v === 1);
 
     // privacy toggle and shortcuts
     await js('window.koode.invoke("settings:set", { hideFromCapture: true })');

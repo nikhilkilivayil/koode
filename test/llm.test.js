@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { streamMessage, friendlyError, LlmError } = require('../src/main/llm');
+const { streamMessage, testAnthropicKey, friendlyError, LlmError } = require('../src/main/llm');
 
 function sseResponse(chunks, { status = 200 } = {}) {
   const encoder = new TextEncoder();
@@ -83,4 +83,70 @@ test('missing key, network failure, mid-stream error and abort', async () => {
     }),
     (error) => error.name === 'AbortError',
   );
+});
+
+test('what a request used is reported once: at the end, or when it stops or breaks off midway', async () => {
+  const start = ev('message_start', { message: { usage: { input_tokens: 900, cache_read_input_tokens: 4000, output_tokens: 1 } } });
+  const words = ev('content_block_delta', { delta: { type: 'text_delta', text: 'Half an ans' } });
+  const end = ev('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 42 } });
+  const ask = (chunks, extra = {}) => {
+    const seen = [];
+    const done = streamMessage({
+      apiKey: 'k', model: 'claude-sonnet-5-5', system: 's', messages: [], onUsage: (usage) => seen.push(usage),
+      fetchImpl: async () => sseResponse(chunks), ...extra,
+    }).then((result) => ({ result }), (error) => ({ error }));
+    return done.then((outcome) => ({ ...outcome, seen }));
+  };
+
+  const whole = await ask([start, words, end]);
+  assert.deepEqual(whole.seen, [{ input_tokens: 900, cache_read_input_tokens: 4000, output_tokens: 42 }]);
+  assert.equal(whole.result.usage.output_tokens, 42);
+
+  // The service reports a failure after it has begun: the prompt was read, and is counted.
+  const broken = await ask([start, words, ev('error', { error: { type: 'overloaded_error', message: 'busy' } })]);
+  assert.ok(broken.error instanceof LlmError);
+  assert.deepEqual(broken.seen, [{ input_tokens: 900, cache_read_input_tokens: 4000, output_tokens: 1 }]);
+
+  // Stopped by the user while the answer was coming.
+  const abort = new AbortController();
+  const stopped = await ask([start, words], {
+    signal: abort.signal,
+    fetchImpl: async () => {
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(start + words));
+          abort.signal.addEventListener('abort', () => controller.error(Object.assign(new Error('stopped'), { name: 'AbortError' })));
+          setTimeout(() => abort.abort(), 5);
+        },
+      }), { status: 200 });
+    },
+  });
+  assert.equal(stopped.error.name, 'AbortError');
+  assert.equal(stopped.seen.length, 1);
+  assert.equal(stopped.seen[0].input_tokens, 900);
+
+  // A request that was refused used nothing; neither did one with no counts.
+  const refused = await ask([], { fetchImpl: async () => new Response('{"error":{"type":"rate_limit_error"}}', { status: 429 }) });
+  assert.equal(refused.error.status, 429);
+  assert.deepEqual(refused.seen, []);
+  assert.deepEqual((await ask([words])).seen, []);
+
+  // Trouble in the counting does not cost the answer.
+  const careless = await ask([start, words, end], { onUsage: () => { throw new Error('ledger full'); } });
+  assert.equal(careless.result.text, 'Half an ans');
+});
+
+test('checking a key is a request like any other, and is counted', async () => {
+  const seen = [];
+  const ok = await testAnthropicKey({
+    apiKey: 'k', model: 'claude-sonnet-5-5', onUsage: (usage) => seen.push(usage),
+    fetchImpl: async () => sseResponse([
+      ev('message_start', { message: { usage: { input_tokens: 14 } } }),
+      ev('content_block_delta', { delta: { type: 'text_delta', text: 'OK' } }),
+      ev('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } }),
+    ]),
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(seen, [{ input_tokens: 14, output_tokens: 2 }]);
 });

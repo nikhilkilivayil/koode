@@ -35,6 +35,7 @@
     folder: '<path d="M3.5 6.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/>',
     reset: '<path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5"/>',
     laptop: '<path d="M5 15.5v-9a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v9"/><path d="M2.5 15.5h19l-1.2 3a1.6 1.6 0 0 1-1.5 1H5.2a1.6 1.6 0 0 1-1.5-1Z"/>',
+    chart: '<path d="M3.5 20h17"/><path d="M7 20v-7"/><path d="M12 20V5"/><path d="M17 20v-10"/>',
   };
 
   function icon(name, size = 16) {

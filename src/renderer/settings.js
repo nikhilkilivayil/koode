@@ -1,6 +1,6 @@
 'use strict';
 
-// Settings window: General, AI & keys, Modes, Shortcuts, Another Mac, About.
+// Settings window: General, AI & keys, Usage, Modes, Shortcuts, Another Mac, About.
 
 (function initSettings() {
   const { h, icon, mark, keyCaps, eventToAccel } = window.K;
@@ -11,6 +11,7 @@
   const PAGES = [
     ['general', 'General', 'sliders'],
     ['keys', 'AI & keys', 'key'],
+    ['usage', 'Usage', 'chart'],
     ['modes', 'Modes', 'layers'],
     ['shortcuts', 'Shortcuts', 'keyboard'],
     ['copy', 'Another Mac', 'laptop'],
@@ -28,6 +29,11 @@
   // Another Mac: what goes into the installer, and how making it is going.
   const copyWants = { keys: null, other: { anthropic: '', elevenlabs: '' }, modes: new Set() };
   const copyRun = { busy: false, step: null, result: null };
+  // Usage: what was counted (asked for when the page opens, sent again as it
+  // changes), the stretch of time whose detail is shown, and the plan check.
+  let usage = null;
+  let usagePeriod = 'all';
+  const planCheck = { busy: false, result: null };
 
   const mac = () => state.app.platform === 'darwin';
   // A copy installed on another Mac does not make installers itself.
@@ -96,6 +102,7 @@
     recordingId = null;
     render();
     main.scrollTop = 0;
+    if (id === 'usage') refreshUsage();
   }
 
   // ---- General ------------------------------------------------------------------
@@ -437,6 +444,168 @@
     api.invoke('shortcuts:set', { id, accel });
   }, true);
 
+  // ---- Usage -----------------------------------------------------------------------
+
+  async function refreshUsage() {
+    usage = await api.invoke('usage:get');
+    if (page === 'usage') render();
+  }
+
+  // Both services charge in US dollars. Rupees are shown first, at the rate set on this page.
+  const rupeeRate = () => Number(state.settings.usdToInr) || 93;
+
+  // Amounts are rounded to the paisa once, so that a total is the sum of the
+  // lines shown above it.
+  const paise = (usd) => Math.round(usd * rupeeRate() * 100);
+  const showPaise = (amount) => `₹${(amount / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  function rupees(usd) {
+    return usd > 0 && paise(usd) === 0 ? 'under ₹0.01' : showPaise(paise(usd));
+  }
+
+  function dollars(usd) {
+    if (usd > 0 && usd < 0.01) return 'under $0.01';
+    return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function tokenCount(n) {
+    if (n >= 1e6) return `${(n / 1e6).toFixed(2).replace(/\.?0+$/, '')}M`;
+    if (n >= 1000) return `${Math.round(n / 1000)}K`;
+    return String(n);
+  }
+
+  function audioLength(seconds) {
+    if (seconds < 60) return `${Math.round(seconds)} s`;
+    const minutes = Math.round(seconds / 60);
+    return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  }
+
+  const many = (n, one, more) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : more}`;
+  const longDate = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  // "Claude Sonnet 5.5" for claude-sonnet-5-5, from the list the model is chosen from.
+  const modelName = (id) => {
+    const known = (state.options.models || []).find((m) => m.id === id);
+    return known ? known.label.replace(/\s*\(.*$/, '') : id;
+  };
+
+  // What Claude was asked for, in the order shown.
+  const CLAUDE_KINDS = [
+    ['ask', 'Answers', 'question', 'questions'],
+    ['summary', 'Call notes', 'set of notes', 'sets of notes'],
+    ['repair', 'Script fixing', 'line', 'lines'],
+    ['test', 'Key checks', 'check', 'checks'],
+  ];
+
+  async function checkPlan() {
+    if (planCheck.busy) return;
+    planCheck.busy = true;
+    planCheck.result = null;
+    render();
+    planCheck.result = await api.invoke('usage:plan');
+    planCheck.busy = false;
+    if (page === 'usage') render();
+  }
+
+  function planLine() {
+    const result = planCheck.result;
+    if (planCheck.busy) return 'Asking ElevenLabs…';
+    if (!result) return 'What the plan has left for this period, for everything done on the account.';
+    if (!result.ok) return result.message;
+    const plan = result.plan;
+    const name = plan.tier ? `${plan.tier.charAt(0).toUpperCase()}${plan.tier.slice(1).replace(/_/g, ' ')} plan` : 'Plan';
+    const parts = [];
+    if (plan.used !== null && plan.limit) {
+      parts.push(`${plan.used.toLocaleString('en-IN')} of ${plan.limit.toLocaleString('en-IN')} credits used (${Math.round((plan.used / plan.limit) * 100)}%)`);
+    } else if (plan.used !== null) {
+      parts.push(`${plan.used.toLocaleString('en-IN')} credits used`);
+    }
+    if (plan.resetAt) parts.push(`starts afresh on ${longDate(plan.resetAt)}`);
+    if (plan.overage) parts.push(`extra use so far ${plan.overage.currency} ${plan.overage.amount}`);
+    return `${name}: ${parts.join(', ') || 'no figures given'}.`;
+  }
+
+  function renderUsage() {
+    if (!usage) {
+      return h('div', { class: 'page' }, h('h1', {}, 'Usage'), h('p', { class: 'lead' }, 'Adding it up…'));
+    }
+    const { periods, since, imported, prices } = usage;
+    const counted = Boolean(since);
+    const columns = [
+      ['today', 'Today'],
+      ['month', 'This month'],
+      ['all', counted ? `Since ${new Date(since).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'So far'],
+    ];
+    const line = (label, pick) => h('tr', {},
+      h('td', {}, label),
+      columns.map(([id]) => h('td', { 'data-period': id }, rupees(pick(periods[id])))));
+    const spend = h('div', { class: 'card' }, h('table', { class: 'spend' },
+      h('thead', {}, h('tr', {}, h('th', {}, ''), columns.map(([, label]) => h('th', {}, label)))),
+      h('tbody', {},
+        line('Claude', (p) => p.claude.usd),
+        line('ElevenLabs', (p) => p.audio.usd),
+        h('tr', { class: 'total' },
+          h('td', {}, 'Total'),
+          columns.map(([id]) => h('td', { 'data-period': id },
+            showPaise(paise(periods[id].claude.usd) + paise(periods[id].audio.usd)),
+            h('span', { class: 'usd' }, dollars(periods[id].usd))))))));
+
+    const p = periods[usagePeriod];
+    const models = Object.entries(p.claude.models).sort((a, b) => b[1].usd - a[1].usd);
+    const claudeRows = CLAUDE_KINDS.filter(([kind]) => p.claude.kinds[kind]).map(([kind, label, one, more]) => {
+      const k = p.claude.kinds[kind];
+      return item(label, `${many(k.calls, one, more)}: ${tokenCount(k.input + k.cacheRead + k.cacheWrite)} tokens in, ${tokenCount(k.output)} out`,
+        h('span', { class: 'amount' }, rupees(k.usd)));
+    });
+    const audioRow = p.audio.seconds > 0 ? item('Live transcription',
+      `${audioLength(p.audio.seconds)} of audio: your side ${audioLength(p.audio.me)}, the other side ${audioLength(p.audio.them)}`,
+      h('span', { class: 'amount' }, rupees(p.audio.usd))) : null;
+    const detail = claudeRows.length || audioRow ? [
+      claudeRows.length ? h('h3', {}, 'Claude', models.length ? h('span', { class: 'models' },
+        models.map(([id, m]) => `${modelName(id)} ${rupees(m.usd)}`).join('  ·  ')) : null) : null,
+      claudeRows.length ? h('div', { class: 'card' }, claudeRows) : null,
+      audioRow ? h('h3', {}, 'ElevenLabs') : null,
+      audioRow ? h('div', { class: 'card' }, audioRow) : null,
+    ] : [h('div', { class: 'card' }, item(counted ? 'Nothing in this stretch of time' : 'Nothing counted yet',
+      'Ask a question or listen to a call, and it shows here.'))];
+
+    const rate = h('input', {
+      type: 'number', class: 'rate', min: '1', max: '1000', step: '0.01', value: String(rupeeRate()), 'aria-label': 'Rupees for one US dollar',
+    });
+    rate.addEventListener('change', () => {
+      // Out of the field first, so that the page is drawn again with the new rate.
+      rate.blur();
+      setSetting({ usdToInr: Number(rate.value) });
+    });
+
+    const notes = [
+      `Worked out from the list prices of ${longDate(Date.parse(prices.asOf))}, before tax and bank charges: Claude by the tokens of each request, ElevenLabs at $${prices.audioPerHour} for an hour of audio sent.`,
+      'Counted on this Mac only. A copy of Koode on another Mac keeps its own count, so what the accounts were charged in all is on their own pages, below.',
+    ];
+    if (imported) notes.push(`What was used up to ${new Date(imported.to).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} comes from Koode's log, which did not record script fixing.`);
+    if (periods.all.claude.unpriced) notes.push(`${many(periods.all.claude.unpriced, 'request', 'requests')} used a model Koode has no price for. They are in the token counts, not in the amounts.`);
+
+    return h('div', { class: 'page' },
+      h('h1', {}, 'Usage'),
+      h('p', { class: 'lead' }, counted
+        ? `What Koode has used on your keys, and what that costs. Counted on this Mac since ${longDate(Date.parse(since))}.`
+        : 'What Koode uses on your keys, and what that costs.'),
+      spend,
+      h('div', { class: 'headrow' }, h('h2', {}, 'What it went on'),
+        select(columns.map(([id, label]) => ({ id, label })), usagePeriod, (value) => { usagePeriod = value; render(); }, 'Stretch of time')),
+      detail,
+      h('h2', {}, 'Rupees'),
+      h('div', { class: 'card' },
+        item('Rupees for one US dollar', 'Both services charge in dollars. Set this to the rate your card gets, and every amount here follows.', rate)),
+      h('h2', {}, 'What the accounts were charged'),
+      h('div', { class: 'card' },
+        item('Claude (Anthropic)', 'Every request made on the key, from any Mac.',
+          h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('open:external', 'https://platform.claude.com/spending/billing') }, 'Open billing page')),
+        item('ElevenLabs', planLine(), h('div', { class: 'btnrow' },
+          h('button', { class: 'btn', type: 'button', disabled: planCheck.busy || !state.keys.elevenlabs, onclick: checkPlan }, 'Check plan'),
+          h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('open:external', 'https://elevenlabs.io/app/usage') }, 'Open usage page')))),
+      notes.map((text) => h('p', { class: 'footnote' }, text)));
+  }
+
   // ---- Another Mac -----------------------------------------------------------------
 
   const COPY_STEPS = [
@@ -609,7 +778,9 @@
     if (!state) return;
     renderSide();
     if (!pages().some(([id]) => id === page)) page = 'general';
-    const builders = { general: renderGeneral, keys: renderKeys, modes: renderModes, shortcuts: renderShortcuts, copy: renderCopy, about: renderAbout };
+    const builders = {
+      general: renderGeneral, keys: renderKeys, usage: renderUsage, modes: renderModes, shortcuts: renderShortcuts, copy: renderCopy, about: renderAbout,
+    };
     main.replaceChildren(builders[page]());
   }
 
@@ -625,7 +796,9 @@
     const sliding = !first && active && active.tagName === 'INPUT' && active.type === 'range';
     // A key being pasted for the other Mac stays under the caret too.
     const pasting = !first && page === 'copy' && active && active.dataset && Boolean(active.dataset.copyKey);
-    if (typing || sliding || pasting) {
+    // So does the rupee rate while it is being typed.
+    const rating = !first && page === 'usage' && active && active.classList && active.classList.contains('rate');
+    if (typing || sliding || pasting || rating) {
       renderSide();
       return;
     }
@@ -640,6 +813,11 @@
   api.on('state', onState);
   api.on('command', (command) => {
     if (command.name === 'showPage' && PAGES.some(([id]) => id === command.page)) show(command.page);
+  });
+  api.on('usage', (next) => {
+    usage = next;
+    const active = document.activeElement;
+    if (page === 'usage' && !(active && active.classList && active.classList.contains('rate'))) render();
   });
   api.on('copy', (event) => {
     if (!copyRun.busy || !event || !event.step) return;
