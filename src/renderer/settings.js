@@ -707,6 +707,7 @@
               h('ol', { class: 'steps-list' },
                 h('li', {}, 'In Google Cloud (console.cloud.google.com), make a project and turn on the Google Drive API.'),
                 h('li', {}, 'Under Google Auth Platform, fill in Branding, choose the audience External, and press Publish app.'),
+                h('li', {}, 'Under Data Access there, add the scope that ends in /auth/drive.file.'),
                 h('li', {}, 'Under Clients, create a client of the type Desktop app and download its .json file.'),
                 h('li', {}, 'Choose that file here.')))),
             item('The file from Google', 'It is kept on this Mac with the API keys, and goes along in the installers made here.',

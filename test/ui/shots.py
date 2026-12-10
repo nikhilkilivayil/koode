@@ -546,7 +546,7 @@ with sync_playwright() as p:
     assert sp.locator('h1').inner_text() == 'Account'
     assert [n.strip() for n in sp.locator('.side .nav').all_inner_texts()] == ['General', 'Account', 'AI & keys', 'Usage', 'Modes', 'Shortcuts', 'Another Mac', 'About']
     assert 'Koode opens for anyone who uses this Mac' in sp.locator('.lead').inner_text() and sp.locator('.pill').inner_text() == 'Off'
-    assert sp.locator('.steps-list li').count() == 4 and 'Desktop app' in sp.locator('.steps-list').inner_text()
+    assert sp.locator('.steps-list li').count() == 5 and 'Desktop app' in sp.locator('.steps-list').inner_text() and 'drive.file' in sp.locator('.steps-list').inner_text()
     # The wrong file: what is wrong with it is said, and nothing is set up.
     sp.evaluate("window.__setupAnswer = { ok: false, message: 'This file is for a client of the type “Web application”. Koode needs one of the type “Desktop app”.' }")
     sp.click('[data-account=setup]')
