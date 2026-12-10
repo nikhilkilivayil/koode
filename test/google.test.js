@@ -73,7 +73,9 @@ test('a sign-in that is refused, cancelled or left unfinished says so and leaves
     auth.cancel();
     await assert.rejects(waiting, (error) => error.code === 'cancelled');
 
-    await assert.rejects(auth.signIn({ open: () => {}, timeoutMs: 30 }), (error) => error.code === 'timeout');
+    // Google turns away an address that is not a tester on its own page and never answers Koode, so
+    // the wait running out is also where Koode has to say what to do about that.
+    await assert.rejects(auth.signIn({ open: () => {}, timeoutMs: 30 }), (error) => error.code === 'timeout' && /still being tested/.test(error.message) && /Test users/.test(error.message));
     await assert.rejects(auth.signIn({ open: () => { throw new Error('no browser'); } }), (error) => error.code === 'browser');
     assert.equal(auth.pending, null);
 

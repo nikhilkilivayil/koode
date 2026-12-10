@@ -546,7 +546,8 @@ with sync_playwright() as p:
     assert sp.locator('h1').inner_text() == 'Account'
     assert [n.strip() for n in sp.locator('.side .nav').all_inner_texts()] == ['General', 'Account', 'AI & keys', 'Usage', 'Modes', 'Shortcuts', 'Another Mac', 'About']
     assert 'Koode opens for anyone who uses this Mac' in sp.locator('.lead').inner_text() and sp.locator('.pill').inner_text() == 'Off'
-    assert sp.locator('.steps-list li').count() == 5 and 'Desktop app' in sp.locator('.steps-list').inner_text() and 'drive.file' in sp.locator('.steps-list').inner_text()
+    assert sp.locator('.steps-list li').count() == 6 and 'Desktop app' in sp.locator('.steps-list').inner_text() and 'drive.file' in sp.locator('.steps-list').inner_text()
+    assert 'as a test user' in sp.locator('.steps-list').inner_text() and 'privacy policy' in sp.locator('.steps-list').inner_text()
     # The wrong file: what is wrong with it is said, and nothing is set up.
     sp.evaluate("window.__setupAnswer = { ok: false, message: 'This file is for a client of the type “Web application”. Koode needs one of the type “Desktop app”.' }")
     sp.click('[data-account=setup]')
@@ -669,8 +670,10 @@ with sync_playwright() as p:
     gate.click('#cancel')
     gate.wait_for_timeout(80)
     assert gate.locator('#cancel').count() == 0 and gate.locator('.problem').count() == 0 and gate.locator('#go').is_enabled()
-    # The longest thing Koode says here still fits the window.
-    long_trouble = 'Google does not accept the sign-in setup of this copy of Koode (the OAuth client). It has to be a “Desktop app” client that still exists.'
+    # The longest thing Koode says here still fits the window: what it says when nobody came back from
+    # Google, which is also all it can say when Google turned the person away as not being a tester.
+    long_trouble = 'Nobody finished signing in. If Google said that Koode is still being tested, the person who set it up has to add that Google address in Google Cloud, under Audience › Test users.'
+    assert long_trouble in (root / 'src/main/google.js').read_text(encoding='utf-8'), 'the text checked here is the one Koode says'
     gate.evaluate("(message) => { window.__holdSignIn = false; window.__signinAnswer = { ok: false, message }; }", long_trouble)
     gate.click('#go')
     gate.wait_for_selector('.problem')

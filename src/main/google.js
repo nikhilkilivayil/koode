@@ -167,7 +167,7 @@ class GoogleSignIn {
     const answered = new Promise((resolve, reject) => {
       this.pending = { reject };
       if (cancelled) reject(new SignInError('Sign-in was cancelled.', 'cancelled'));
-      timer = setTimeout(() => reject(new SignInError('Nobody finished signing in. Try again when you are ready.', 'timeout')), timeoutMs);
+      timer = setTimeout(() => reject(new SignInError('Nobody finished signing in. If Google said that Koode is still being tested, the person who set it up has to add that Google address in Google Cloud, under Audience › Test users.', 'timeout')), timeoutMs);
       server.on('request', (req, res) => {
         const at = new URL(req.url, redirectUri);
         const query = at.searchParams;

@@ -71,7 +71,9 @@ Google login ഉള്ള ഏത് app-ഉം Google-ൽ ഒരു തവണ re
 1. [console.cloud.google.com](https://console.cloud.google.com)-ൽ ഒരു project ഉണ്ടാക്കുക (പേര്: Koode).
 2. APIs & Services › Library-ൽ **Google Drive API** തിരഞ്ഞ് **Enable** ചെയ്യുക.
 3. **Google Auth Platform** › Branding: app name (Koode), support email. Audience: **External**. (എല്ലാവരും നിങ്ങളുടെ സ്ഥാപനത്തിന്റെ Google Workspace accounts ആണെങ്കിൽ Internal മതി; അപ്പോൾ പുറത്തുള്ള ആർക്കും sign in ചെയ്യാൻ പറ്റില്ല, step 4 വേണ്ട.)
-4. Audience page-ൽ **Publish app** അമർത്തുക. ഇത് ചെയ്തില്ലെങ്കിൽ app "Testing"-ൽ നിൽക്കും: test users ആയി ചേർത്തവർക്ക് മാത്രം sign in ചെയ്യാം, ഓരോ 7 ദിവസവും വീണ്ടും sign in ചെയ്യേണ്ടിവരും.
+4. Audience page-ൽ രണ്ടിലൊന്ന്:
+   - **Test users › Add users**-ൽ sign in ചെയ്യാൻ പോകുന്ന ഓരോരുത്തരുടെയും Google address ചേർത്ത് **Save** അമർത്തുക; താഴെയുള്ള പട്ടികയിൽ ആ address വന്നോ എന്ന് നോക്കുക. App "Testing"-ൽ നിൽക്കും: ചേർത്തവർക്ക് മാത്രം (100 പേർ വരെ) sign in ചെയ്യാം, ഓരോ 7 ദിവസവും വീണ്ടും sign in ചെയ്യേണ്ടിവരും. പട്ടികയിൽ ഇല്ലാത്തയാൾക്ക് Google "Error 403: access_denied" കാണിക്കും.
+   - അല്ലെങ്കിൽ **Publish app** അമർത്തുക; അപ്പോൾ ഏത് Google account-നും sign in ചെയ്യാം, 7 ദിവസത്തെ പരിധിയില്ല. ഇതിന് Google ആദ്യം Branding-ൽ app-ന്റെ home page link-ഉം privacy policy link-ഉം ചോദിക്കും (രണ്ടും എല്ലാവർക്കും തുറക്കാവുന്ന web pages); അവ കൊടുക്കാത്തിടത്തോളം ആ button അമർത്താൻ പറ്റില്ല.
 5. Data Access › Add or remove scopes: `.../auth/drive.file`, `openid`, `userinfo.email`, `userinfo.profile` എന്നിവ ചേർക്കുക.
 6. Clients › Create client › Application type: **Desktop app** › Create. വരുന്ന window-ൽ നിന്ന് **Download JSON** ചെയ്യുക.
 7. Koode-ൽ Settings › Account › **Choose the file…** അമർത്തി ആ file തിരഞ്ഞെടുക്കുക, പിന്നെ **Sign in with Google**.
