@@ -13,18 +13,12 @@
 // This module has no Electron dependency so that it can be tested with plain Node.
 
 const crypto = require('node:crypto');
+const { CARRIED_SETTINGS } = require('./defaults');
 
 const FORMAT = 'koode-preset';
 const VERSION = 1;
 const PEPPER = 'koode preset v1 (not a secret: see the note at the top of preset.js)';
 const KEY_NAMES = ['anthropic', 'elevenlabs'];
-
-// Settings that say how Koode behaves. Where its windows sit, which microphone
-// it uses and the user's name belong to one Mac and stay there.
-const CARRIED_SETTINGS = [
-  'model', 'transcriptionLanguage', 'outputLanguage', 'useScreen', 'captureSystemAudio',
-  'autoSummary', 'repairScript', 'panelOpacity', 'shortcuts', 'usdToInr',
-];
 
 function sealKey(salt) {
   return crypto.scryptSync(PEPPER, salt, 32);
@@ -70,9 +64,12 @@ function openPreset(buffer) {
 }
 
 // What to carry. `keys` are the keys to put in (none, this Mac's, or others
-// made for the other Mac); `modeIds` are the modes that go along.
-function buildPayload(store, { keys = {}, modeIds = [] } = {}) {
+// made for the other Mac); `modeIds` are the modes that go along; `google` is
+// the Google sign-in setup of this Mac, when there is one: with it the copy
+// asks whoever opens it to sign in.
+function buildPayload(store, { keys = {}, modeIds = [], google = null } = {}) {
   const payload = { keys: {}, settings: {}, modes: [] };
+  if (google && google.id) payload.google = { id: String(google.id), secret: String(google.secret || '') };
   for (const name of KEY_NAMES) {
     const value = String(keys[name] || '').trim();
     if (value) payload.keys[name] = value;
@@ -95,10 +92,23 @@ function buildPayload(store, { keys = {}, modeIds = [] } = {}) {
 // Keys and modes are taken from every new preset: installing a newer copy is
 // how changed keys and scripts reach that Mac. Settings are taken only from the
 // first one, so what was changed on that Mac afterwards is not undone by an
-// update. Returns counts and yes/no answers only, fit for the diagnostics log.
-function applyPreset(store, payload, { first = true } = {}) {
-  const result = { keys: { anthropic: false, elevenlabs: false }, modes: 0, files: 0, settings: false };
+// update. The Google sign-in setup follows the installer too: a copy made
+// with it asks for sign-in, one made without it does not. Returns counts and
+// yes/no answers only, fit for the diagnostics log.
+function applyPreset(store, payload, { first = true, device = null } = {}) {
+  const result = { keys: { anthropic: false, elevenlabs: false }, modes: 0, files: 0, settings: false, signIn: false };
   const given = payload && typeof payload === 'object' ? payload : {};
+
+  if (device) {
+    const google = given.google && typeof given.google.id === 'string' && given.google.id ? given.google : null;
+    if (google) {
+      const now = device.client();
+      if (!now || now.id !== google.id || now.secret !== String(google.secret || '')) device.setClient(google);
+      result.signIn = true;
+    } else if (device.gate()) {
+      device.clearClient();
+    }
+  }
 
   const keys = {};
   for (const name of KEY_NAMES) {
@@ -128,7 +138,9 @@ function applyPreset(store, payload, { first = true } = {}) {
       patch.focusFileId = null;
     }
     if (Object.keys(patch).length) {
-      store.setSettings(patch);
+      // Taking settings in is not the person changing them: the time of their
+      // last change stays as it was, so that a backup made since still counts as newer.
+      store.setSettings({ ...patch, changedAt: Number(store.getSettings().changedAt) || 0 });
       result.settings = true;
     }
   }
@@ -138,11 +150,11 @@ function applyPreset(store, payload, { first = true } = {}) {
 // What a copy does with its preset each time it starts: takes it in if it has
 // not seen this one before. Returns what was taken, or null when there was
 // nothing new.
-function takePreset(store, buffer) {
+function takePreset(store, buffer, { device = null } = {}) {
   const { id, payload } = openPreset(buffer);
   const seen = store.getSettings().presetApplied;
   if (seen === id) return null;
-  const result = applyPreset(store, payload, { first: !seen });
+  const result = applyPreset(store, payload, { first: !seen, device });
   store.setSettings({ presetApplied: id });
   return result;
 }

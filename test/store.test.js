@@ -103,3 +103,67 @@ test('keysLocked is true only when saved keys cannot be read back', () => {
   // And with no keychain at all.
   assert.equal(new Store(dir, {}).keysLocked(), true);
 });
+
+test('each account can have its own data while the keys stay with the Mac', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'koode-store-'));
+  const first = new Store(base);
+  first.setKeys({ anthropic: 'key-one', elevenlabs: 'key-two' });
+  const second = new Store(path.join(base, 'accounts', '2002'), {}, { keysDir: base });
+  assert.deepEqual(second.getKeys(), { anthropic: 'key-one', elevenlabs: 'key-two' });
+  assert.ok(!fs.existsSync(path.join(base, 'accounts', '2002', 'secrets.json')));
+  first.createSession({ modeId: 'general', modeName: 'General' });
+  assert.equal(second.listSessions().total, 0, 'what one account recorded the other does not see');
+});
+
+test('changes carry their time, and what is taken in from a backup keeps the time it came with', () => {
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'koode-store-')));
+  const before = Date.now();
+  const session = store.createSession({ modeId: 'general', modeName: 'General' });
+  assert.ok(store.getSession(session.id).updatedAt >= before);
+  const mode = store.saveMode({ name: 'M', context: 'c' });
+  assert.ok(store.exportMode(mode.id).updatedAt >= before);
+  store.putMode({ id: 'from-elsewhere', name: 'Old', context: '', updatedAt: 1234, files: [] });
+  assert.equal(store.exportMode('from-elsewhere').updatedAt, 1234);
+
+  // Settings that follow the person note when they changed; the others do not.
+  assert.equal(store.accountSettings().changedAt, 0);
+  store.setSettings({ overlayPosition: { x: 1, y: 2 }, micDeviceId: 'x' });
+  assert.equal(store.accountSettings().changedAt, 0);
+  store.setSettings({ model: 'claude-opus-5-5' });
+  const stamped = store.accountSettings();
+  assert.ok(stamped.changedAt >= before);
+  assert.equal(stamped.values.model, 'claude-opus-5-5');
+  assert.ok(!('micDeviceId' in stamped.values));
+  store.setSettings({ model: 'claude-opus-5-5' });
+  assert.equal(store.accountSettings().changedAt, stamped.changedAt, 'the same value again is not a change');
+
+  // Taken back in: the values, the time they came with, and nothing that is not a setting of this kind.
+  store.putAccountSettings({ changedAt: 99, values: { model: 'claude-haiku-5-5', usdToInr: 'not a number', micDeviceId: 'other', nonsense: 1 } });
+  const taken = store.getSettings();
+  assert.deepEqual([taken.model, taken.usdToInr, taken.micDeviceId, taken.changedAt, taken.nonsense], ['claude-haiku-5-5', 93, 'x', 99, undefined]);
+});
+
+test('a session from a backup is taken in as it is, and what is not a session is refused', () => {
+  const a = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'koode-store-')));
+  const b = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'koode-store-')));
+  const session = a.createSession({ modeId: 'general', modeName: 'General' });
+  a.saveSession({ ...a.getSession(session.id), title: 'Kept', transcript: [{ source: 'me', text: 'നമസ്കാരം' }] });
+  const bytes = fs.readFileSync(a.sessionPath(session.id));
+  assert.equal(b.importSession(bytes).title, 'Kept');
+  assert.ok(fs.readFileSync(b.sessionPath(session.id)).equals(bytes));
+  assert.deepEqual(b.listSessionIds(), [session.id]);
+  assert.equal(new Store(b.baseDir).listSessions().items[0].title, 'Kept', 'and it is in the list after a restart');
+  assert.equal(b.importSession(Buffer.from('not json')), null);
+  assert.equal(b.importSession(Buffer.from(JSON.stringify({ id: '../../x', transcript: [], startedAt: 1 }))), null);
+  assert.equal(b.importSession(Buffer.from(JSON.stringify({ id: 'ok', startedAt: 1 }))), null);
+
+  // Removing tells whoever wants to know, once for each thing removed.
+  const removed = [];
+  b.onRemove = (kind, id) => removed.push(`${kind}/${id}`);
+  b.trashSession(session.id);
+  b.trashSession(session.id);
+  const mode = b.saveMode({ name: 'M', context: '' });
+  b.deleteMode(mode.id);
+  b.deleteMode('general');
+  assert.deepEqual(removed, [`session/${session.id}`, `mode/${mode.id}`]);
+});

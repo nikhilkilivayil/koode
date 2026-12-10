@@ -1,6 +1,6 @@
 // Stand-in for the preload bridge so the pages can be opened in a plain browser.
 (() => {
-  const listeners = { state: [], engine: [], command: [], copy: [], usage: [] };
+  const listeners = { state: [], engine: [], command: [], copy: [], usage: [], account: [] };
   const now = Date.now();
   const files = [];
   const names = ['Asha_Menon', 'Ravi_Kumar', 'Meera_Nair', 'Arun_Das', 'Divya_Rao', 'Kiran_Thomas', 'Latha_Iyer', 'Manoj_Pillai', 'Priya_Varma', 'Suresh_Babu'];
@@ -9,6 +9,8 @@
     app: { name: 'Koode', version: '0.1.0', platform: 'darwin', dataDir: '/Users/you/Library/Application Support/Koode/data', packaged: true, keysEncrypted: true, standalone: false, madeAt: null, copy: { available: true, reason: '', chip: 'an Apple chip (M1 or newer)', minMacOS: '13' } },
     settings: { userName: 'Nikhil', model: 'claude-sonnet-5-5', transcriptionLanguage: 'ml-en', outputLanguage: 'English', useScreen: true, hideFromCapture: false, openAtLogin: false, captureSystemAudio: true, micDeviceId: 'default', autoSummary: true, usdToInr: 93, activeModeId: 'board', focusFileId: null, shortcuts: {} },
     keys: { anthropic: true, elevenlabs: true },
+    // Google sign-in: not set up, on the Mac where Koode was set up.
+    account: { setUp: false, setupMac: true, account: null, drive: false, needsSignIn: false, signingIn: false, error: '', folderName: 'Koode App Data', backup: null },
     modes: [
       { id: 'general', name: 'General', context: '', locked: true, files: [] },
       { id: 'board', name: 'Board recruitment', context: 'I am inviting senior people to a founding board. Follow the script for the person on the call.', files },
@@ -99,6 +101,49 @@
       if (channel === 'turn:screenshot') return Promise.resolve('data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#345"/><text x="20" y="100" fill="#fff" font-size="20">screenshot</text></svg>'));
       if (channel === 'keys:test') return Promise.resolve({ ok: true, message: 'Key works.' });
       if (channel === 'usage:get') return Promise.resolve(JSON.parse(JSON.stringify(window.__usage)));
+      // Sign-in and backup. Both windows hear of every change.
+      const account = state.account;
+      const told = () => { const copy = JSON.parse(JSON.stringify(state)); window.__emit('state', copy); window.__emit('account', copy.account); };
+      if (channel === 'account:get') return Promise.resolve(JSON.parse(JSON.stringify(account)));
+      if (channel === 'account:setup') {
+        const answer = window.__setupAnswer || { ok: true };
+        if (answer.ok) account.setUp = true;
+        told();
+        return Promise.resolve(answer);
+      }
+      if (channel === 'account:signin') {
+        account.signingIn = true;
+        account.error = '';
+        told();
+        return new Promise((resolve) => {
+          window.__finishSignIn = () => {
+            const answer = window.__signinAnswer || { ok: true, drive: true };
+            account.signingIn = false;
+            if (answer.ok) {
+              Object.assign(account, { account: { sub: '1001', email: 'nikhil@example.com', name: 'Nikhil K' }, drive: answer.drive !== false, needsSignIn: false,
+                backup: answer.drive === false ? null : { running: false, lastAt: Date.now() - 4 * 60000, error: null, sessions: 14, modes: 6, folderId: 'folder-1' } });
+            } else if (!answer.cancelled) {
+              account.error = answer.message;
+            }
+            told();
+            resolve(answer);
+          };
+          if (!window.__holdSignIn) setTimeout(window.__finishSignIn, 80);
+        });
+      }
+      if (channel === 'account:cancel') { window.__signinAnswer = { ok: false, cancelled: true, message: '' }; if (window.__finishSignIn) window.__finishSignIn(); window.__signinAnswer = null; return Promise.resolve(true); }
+      if (channel === 'account:signout') { Object.assign(account, { account: null, drive: false, backup: null }); told(); return Promise.resolve({ ok: true }); }
+      if (channel === 'account:removeSetup') { Object.assign(account, { setUp: false, account: null, drive: false, backup: null }); told(); return Promise.resolve({ ok: true }); }
+      if (channel === 'backup:now') {
+        account.backup.running = true;
+        told();
+        return new Promise((resolve) => setTimeout(() => {
+          const answer = window.__backupAnswer || { ok: true };
+          Object.assign(account.backup, { running: false }, answer.ok ? { lastAt: Date.now(), error: null } : { error: { code: answer.code, message: answer.message, at: Date.now() } });
+          told();
+          resolve(answer);
+        }, 80));
+      }
       if (channel === 'usage:plan') {
         const answer = window.__planAnswer || { ok: true, plan: { tier: 'creator', status: 'active', used: 41200, limit: 100000, resetAt: Date.UTC(2027, 0, 2), overage: null } };
         return new Promise((resolve) => setTimeout(() => resolve(answer), 60));

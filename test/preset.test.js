@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Store } = require('../src/main/store');
 const { sealPreset, openPreset, buildPayload, applyPreset, takePreset } = require('../src/main/preset');
+const { Device } = require('../src/main/device');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'koode-preset-'));
 
@@ -72,7 +73,7 @@ test('the first preset sets a new Mac up: keys, modes with their files, settings
   const payload = buildPayload(store, { keys: store.getKeys(), modeIds: [mode.id] });
   const fresh = new Store(tmp());
   const result = applyPreset(fresh, payload);
-  assert.deepEqual(result, { keys: { anthropic: true, elevenlabs: true }, modes: 1, files: 1, settings: true });
+  assert.deepEqual(result, { keys: { anthropic: true, elevenlabs: true }, modes: 1, files: 1, settings: true, signIn: false });
   assert.deepEqual(fresh.getKeys(), { anthropic: 'sk-ant-source-key', elevenlabs: 'el-source-key' });
   const taken = fresh.getMode(mode.id);
   assert.equal(taken.name, 'Pricing calls');
@@ -105,7 +106,7 @@ test('a later preset brings new keys and scripts and leaves that Mac\'s settings
   store.setSettings({ outputLanguage: 'match' });
   const taken = takePreset(target, sealPreset(buildPayload(store, { keys: store.getKeys(), modeIds: [mode.id] })));
 
-  assert.deepEqual(taken, { keys: { anthropic: true, elevenlabs: true }, modes: 1, files: 1, settings: false });
+  assert.deepEqual(taken, { keys: { anthropic: true, elevenlabs: true }, modes: 1, files: 1, settings: false, signIn: false });
   assert.equal(target.getKeys().anthropic, 'sk-ant-rotated');
   assert.equal(target.getSettings().outputLanguage, 'English');
   assert.deepEqual(target.getMode(mode.id).files.map((f) => f.name), ['Script v2.md']);
@@ -121,7 +122,7 @@ test('a preset without keys leaves the keys on that Mac as they are', () => {
   assert.equal(target.getKeys().anthropic, 'their-own-key');
   assert.equal(target.getSettings().model, 'claude-opus-5-5');
   // Odd contents do no harm.
-  assert.deepEqual(applyPreset(target, null), { keys: { anthropic: false, elevenlabs: false }, modes: 0, files: 0, settings: false });
+  assert.deepEqual(applyPreset(target, null), { keys: { anthropic: false, elevenlabs: false }, modes: 0, files: 0, settings: false, signIn: false });
   applyPreset(target, { keys: { anthropic: 42 }, modes: [{ name: 'no id' }, null], settings: 'x' });
   assert.equal(target.getKeys().anthropic, 'their-own-key');
 });
@@ -136,4 +137,40 @@ test('modes carried over: General keeps its name, and file names cannot leave th
   assert.equal(target.getFileText(general.files[0].id), 'hello');
   assert.deepEqual(fs.readdirSync(target.filesDir), [`${general.files[0].id}.txt`]);
   assert.throws(() => target.putMode({ name: 'no id' }), /no id/);
+});
+
+test('the Google sign-in setup travels in the installer, and follows the newest one', () => {
+  const { store, mode } = sourceStore();
+  const google = { id: 'abc.apps.googleusercontent.com', secret: 'client-secret-value' };
+  const withSignIn = buildPayload(store, { keys: store.getKeys(), modeIds: [mode.id], google });
+  assert.deepEqual(withSignIn.google, google);
+  assert.equal(buildPayload(store, { keys: {}, modeIds: [] }).google, undefined, 'no setup, nothing to carry');
+  const sealed = sealPreset(withSignIn);
+  assert.ok(!sealed.toString('utf8').includes('client-secret-value') && !sealed.toString('utf8').includes('abc.apps'));
+
+  // On the other Mac: taken in with the rest, and Koode asks for sign-in from then on.
+  const dir = tmp();
+  const target = new Store(dir);
+  const device = new Device(dir);
+  assert.equal(device.gate(), false);
+  const taken = takePreset(target, sealed, { device });
+  assert.equal(taken.signIn, true);
+  assert.equal(device.gate(), true);
+  assert.deepEqual(device.client(), google);
+  assert.equal(target.getSettings().changedAt || 0, 0, 'taking settings in does not count as the person changing them');
+
+  // Someone signs in there. A newer installer with the same setup leaves them signed in.
+  device.signIn({ profile: { sub: '1', email: 'a@b.c', name: 'A' }, refresh: 'r', drive: true });
+  takePreset(target, sealPreset(withSignIn), { device });
+  assert.deepEqual(device.account(), { sub: '1', email: 'a@b.c', name: 'A' });
+  assert.deepEqual(device.tokens(), { refresh: 'r', drive: true });
+
+  // An installer made after sign-in was taken off on the first Mac takes it off here too.
+  const without = takePreset(target, sealPreset(buildPayload(store, { keys: {}, modeIds: [] })), { device });
+  assert.equal(without.signIn, false);
+  assert.equal(device.gate(), false);
+  assert.equal(device.account(), null);
+
+  // A Mac that is not told about its device (older callers) is left as it is.
+  assert.equal(applyPreset(target, withSignIn).signIn, false);
 });

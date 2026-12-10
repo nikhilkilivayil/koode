@@ -1,6 +1,6 @@
 'use strict';
 
-// Settings window: General, AI & keys, Usage, Modes, Shortcuts, Another Mac, About.
+// Settings window: General, Account, AI & keys, Usage, Modes, Shortcuts, Another Mac, About.
 
 (function initSettings() {
   const { h, icon, mark, keyCaps, eventToAccel } = window.K;
@@ -10,6 +10,7 @@
 
   const PAGES = [
     ['general', 'General', 'sliders'],
+    ['account', 'Account', 'user'],
     ['keys', 'AI & keys', 'key'],
     ['usage', 'Usage', 'chart'],
     ['modes', 'Modes', 'layers'],
@@ -34,6 +35,9 @@
   let usage = null;
   let usagePeriod = 'all';
   const planCheck = { busy: false, result: null };
+  // Account: what a button on that page is doing or last said, and which of
+  // the two-step buttons ("signout", "remove") has been pressed once.
+  const accountRun = { busy: '', message: '', asked: '' };
 
   const mac = () => state.app.platform === 'darwin';
   // A copy installed on another Mac does not make installers itself.
@@ -100,6 +104,8 @@
   function show(id) {
     page = id;
     recordingId = null;
+    accountRun.asked = '';
+    accountRun.message = '';
     render();
     main.scrollTop = 0;
     if (id === 'usage') refreshUsage();
@@ -577,9 +583,22 @@
       setSetting({ usdToInr: Number(rate.value) });
     });
 
+    // Other Macs the person is signed in on: each counts for itself, and the
+    // backup brings their counts here.
+    const others = (usage.others || []).filter((other) => other.periods && other.periods.all.usd > 0);
+    const elsewhere = others.length ? [
+      h('h2', {}, 'Your other Macs'),
+      h('div', { class: 'card', id: 'other-macs' },
+        others.map((other) => item(other.name, `This month ${rupees(other.periods.month.usd)}`, h('span', { class: 'amount' }, rupees(other.periods.all.usd)))),
+        item('All your Macs', 'This one and the others, since counting began on each.',
+          h('span', { class: 'amount' }, showPaise(paise(periods.all.claude.usd) + paise(periods.all.audio.usd) + others.reduce((sum, other) => sum + paise(other.periods.all.usd), 0))))),
+    ] : null;
+
     const notes = [
       `Worked out from the list prices of ${longDate(Date.parse(prices.asOf))}, before tax and bank charges: Claude by the tokens of each request, ElevenLabs at $${prices.audioPerHour} for an hour of audio sent.`,
-      'Counted on this Mac only. A copy of Koode on another Mac keeps its own count, so what the accounts were charged in all is on their own pages, below.',
+      others.length
+        ? 'The table at the top is this Mac. A Mac where someone else is signed in keeps its own count, so what the accounts were charged in all is on their own pages, below.'
+        : 'Counted on this Mac only. A copy of Koode on another Mac keeps its own count, so what the accounts were charged in all is on their own pages, below.',
     ];
     if (imported) notes.push(`What was used up to ${new Date(imported.to).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} comes from Koode's log, which did not record script fixing.`);
     if (periods.all.claude.unpriced) notes.push(`${many(periods.all.claude.unpriced, 'request', 'requests')} used a model Koode has no price for. They are in the token counts, not in the amounts.`);
@@ -593,6 +612,7 @@
       h('div', { class: 'headrow' }, h('h2', {}, 'What it went on'),
         select(columns.map(([id, label]) => ({ id, label })), usagePeriod, (value) => { usagePeriod = value; render(); }, 'Stretch of time')),
       detail,
+      elsewhere,
       h('h2', {}, 'Rupees'),
       h('div', { class: 'card' },
         item('Rupees for one US dollar', 'Both services charge in dollars. Set this to the rate your card gets, and every amount here follows.', rate)),
@@ -604,6 +624,143 @@
           h('button', { class: 'btn', type: 'button', disabled: planCheck.busy || !state.keys.elevenlabs, onclick: checkPlan }, 'Check plan'),
           h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('open:external', 'https://elevenlabs.io/app/usage') }, 'Open usage page')))),
       notes.map((text) => h('p', { class: 'footnote' }, text)));
+  }
+
+  // ---- Account ------------------------------------------------------------------------
+
+  function ago(ms) {
+    const seconds = Math.max(0, (Date.now() - ms) / 1000);
+    if (seconds < 90) return 'just now';
+    if (seconds < 3600) return `${Math.round(seconds / 60)} minutes ago`;
+    const then = new Date(ms);
+    const time = then.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    if (then.toDateString() === new Date().toDateString()) return `today at ${time}`;
+    return `on ${then.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} at ${time}`;
+  }
+
+  // Runs one of the page's buttons and shows what it answered.
+  async function accountDo(name, channel) {
+    if (accountRun.busy) return;
+    accountRun.busy = name;
+    accountRun.asked = '';
+    accountRun.message = '';
+    render();
+    let result = null;
+    try {
+      result = await api.invoke(channel);
+    } catch (error) {
+      result = { ok: false, message: String((error && error.message) || error) };
+    }
+    accountRun.busy = '';
+    if (result && result.ok === false && result.message && !result.canceled && !result.cancelled) accountRun.message = result.message;
+    if (page === 'account') render();
+  }
+
+  // A button that does something not easily undone asks to be pressed twice.
+  function twice(name, label, again, channel, cls = 'btn') {
+    const armed = accountRun.asked === name;
+    return h('button', {
+      class: armed ? 'btn danger' : cls, type: 'button', 'data-account': name, disabled: Boolean(accountRun.busy),
+      onclick: () => {
+        if (!armed) {
+          accountRun.asked = name;
+          render();
+          return;
+        }
+        accountDo(name, channel);
+      },
+    }, armed ? again : label);
+  }
+
+  function backupLine(account) {
+    const backup = account.backup;
+    if (!backup) return 'Starts when you are signed in.';
+    if (backup.running) return 'Backing up…';
+    if (backup.error) return `${backup.error.message}${backup.lastAt ? ` The last backup was ${ago(backup.lastAt)}.` : ''}`;
+    if (!backup.lastAt) return 'The first backup starts in a moment.';
+    return `Up to date ${ago(backup.lastAt)}: ${many(backup.sessions, 'session', 'sessions')}, ${many(backup.modes, 'mode', 'modes')}, your settings and the usage count.`;
+  }
+
+  function renderAccount() {
+    const account = state.account;
+    const who = account.account;
+    const signInButton = (label) => h('button', {
+      class: 'btn primary', type: 'button', 'data-account': 'signin', disabled: account.signingIn || Boolean(accountRun.busy),
+      onclick: () => accountDo('signin', 'account:signin'),
+    }, account.signingIn ? 'Waiting for Google in your browser…' : label);
+    const problem = accountRun.message || (account.error && !who ? account.error : '');
+    const said = problem ? h('p', { class: 'footnote caution', role: 'alert', id: 'account-said' }, problem) : null;
+
+    // Not set up: what it is, and on the Mac where Koode was set up, how to turn it on.
+    if (!account.setUp) {
+      return h('div', { class: 'page' },
+        h('h1', {}, 'Account'),
+        h('p', { class: 'lead' }, 'Koode opens for anyone who uses this Mac, and nothing is backed up.'),
+        h('div', { class: 'card' },
+          item('Sign in with Google', 'With this on, Koode asks whoever opens it to sign in with Google. Their sessions, modes, settings and usage count are then kept in a folder of their own Google Drive, and come back on any Mac they sign in on. API keys are never backed up.',
+            h('span', { class: 'pill' }, 'Off'))),
+        account.setupMac ? [
+          h('h2', {}, 'Turn it on'),
+          h('div', { class: 'card' },
+            h('div', { class: 'item' }, h('div', { class: 'text' },
+              h('div', { class: 'name' }, 'Google asks every app with sign-in to be registered with it, once'),
+              h('ol', { class: 'steps-list' },
+                h('li', {}, 'In Google Cloud (console.cloud.google.com), make a project and turn on the Google Drive API.'),
+                h('li', {}, 'Under Google Auth Platform, fill in Branding, choose the audience External, and press Publish app.'),
+                h('li', {}, 'Under Clients, create a client of the type Desktop app and download its .json file.'),
+                h('li', {}, 'Choose that file here.')))),
+            item('The file from Google', 'It is kept on this Mac with the API keys, and goes along in the installers made here.',
+              h('button', { class: 'btn primary', type: 'button', 'data-account': 'setup', disabled: Boolean(accountRun.busy), onclick: () => accountDo('setup', 'account:setup') }, 'Choose the file…'))),
+          said,
+        ] : h('p', { class: 'footnote' }, 'This copy of Koode was made without Google sign-in. It is turned on on the Mac where Koode was set up, and comes with a new installer.'));
+    }
+
+    const setup = account.setupMac ? [
+      h('h2', {}, 'Sign-in setup'),
+      h('div', { class: 'card' },
+        item('Koode asks for sign-in on this Mac', 'So does every installer made here from now on: whoever installs Koode from one signs in with Google first.',
+          twice('remove', 'Take sign-in off…', 'Press again to take it off', 'account:removeSetup'))),
+      accountRun.asked === 'remove' ? h('p', { class: 'footnote caution' }, 'Koode will open without sign-in again, and the backup stops. What is on this Mac and in Google Drive stays where it is.') : null,
+    ] : null;
+
+    // Set up a moment ago on this Mac, nobody signed in yet.
+    if (!who) {
+      return h('div', { class: 'page' },
+        h('h1', {}, 'Account'),
+        h('p', { class: 'lead' }, 'Google sign-in is set up. From its next start, Koode asks for it before it opens.'),
+        h('div', { class: 'card' },
+          item('Sign in now', 'Opens Google in your browser. What is on this Mac already becomes yours, and is backed up to your Google Drive.',
+            h('div', { class: 'btnrow' },
+              account.signingIn ? h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('account:cancel') }, 'Cancel') : null,
+              signInButton('Sign in with Google')))),
+        said,
+        setup);
+    }
+
+    const trouble = account.needsSignIn
+      ? item('Google asks for the sign-in again', 'Until then nothing is backed up. What is on this Mac is not touched.', signInButton('Sign in with Google'))
+      : (!account.drive ? item('The backup is off', 'Koode was not given leave to use Google Drive. Sign in again and leave the Google Drive box ticked.', signInButton('Sign in again')) : null);
+    const backing = account.drive && !account.needsSignIn;
+    return h('div', { class: 'page' },
+      h('h1', {}, 'Account'),
+      h('p', { class: 'lead' }, 'Who is using Koode on this Mac, and where their data is kept safe.'),
+      h('div', { class: 'card' },
+        item(who.name || who.email, who.name ? who.email : 'Signed in with Google',
+          h('span', { class: `pill ${trouble ? 'warn' : 'ok'}`, id: 'account-pill' }, trouble ? 'Needs attention' : 'Signed in')),
+        trouble,
+        item('Sign out', 'Koode starts again and asks for sign-in. Your data stays in your Google Drive and on this Mac, and is there when you sign in again.',
+          twice('signout', 'Sign out', 'Press again to sign out', 'account:signout'))),
+      said,
+      h('h2', {}, 'Backup'),
+      h('div', { class: 'card' },
+        item(`Google Drive › ${account.folderName}`, h('span', { id: 'backup-line' }, backing ? backupLine(account) : 'Off until the sign-in above is put right.'),
+          h('div', { class: 'btnrow' },
+            h('button', { class: 'btn', type: 'button', 'data-account': 'backup', disabled: !backing || Boolean(accountRun.busy) || Boolean(account.backup && account.backup.running), onclick: () => accountDo('backup', 'backup:now') },
+              accountRun.busy === 'backup' ? 'Backing up…' : 'Back up now'),
+            h('button', { class: 'btn', type: 'button', disabled: !(account.backup && account.backup.folderId), onclick: () => api.invoke('backup:open') }, 'Open in Google Drive')))),
+      h('p', { class: 'footnote' }, 'Kept there: your sessions with their transcripts, questions and notes, your modes with their files, your settings, and the usage count. Never the API keys.'),
+      h('p', { class: 'footnote' }, 'It is brought up to date a little after anything changes, and not while Koode is listening to a call. What you remove in Koode goes to the bin in Drive too. In your Drive, Koode can reach this one folder and nothing else.'),
+      setup);
   }
 
   // ---- Another Mac -----------------------------------------------------------------
@@ -736,6 +893,8 @@
       h('h2', {}, 'Modes that go along'),
       modesCard,
       h('p', { class: 'footnote' }, 'The settings under General and AI & keys go along too. History, your name and the microphone choice stay on this Mac.'),
+      state.account.setUp ? h('p', { class: 'footnote', id: 'copy-signin' },
+        'Google sign-in is set up, and goes along: on the other Mac, Koode asks whoever opens it to sign in, and keeps their data in their own Google Drive.') : null,
       h('div', { class: 'make' }, button,
         h('span', { class: 'help' }, info.available
           ? `For a Mac with ${info.chip} and macOS ${info.minMacOS} or newer. Takes about a minute.`
@@ -779,7 +938,8 @@
     renderSide();
     if (!pages().some(([id]) => id === page)) page = 'general';
     const builders = {
-      general: renderGeneral, keys: renderKeys, usage: renderUsage, modes: renderModes, shortcuts: renderShortcuts, copy: renderCopy, about: renderAbout,
+      general: renderGeneral, account: renderAccount, keys: renderKeys, usage: renderUsage, modes: renderModes, shortcuts: renderShortcuts,
+      copy: renderCopy, about: renderAbout,
     };
     main.replaceChildren(builders[page]());
   }
@@ -826,6 +986,8 @@
   });
   api.invoke('state:get').then(async (initial) => {
     onState(initial);
+    // Opened straight on the Usage page: its figures are asked for as when it is clicked.
+    if (page === 'usage') refreshUsage();
     await refreshMics();
     if (page === 'general') render();
   });

@@ -28,6 +28,9 @@ const FILES = [
   'src/renderer/settings.html',
   'src/renderer/settings.js',
   'src/renderer/settings.css',
+  'src/renderer/signin.html',
+  'src/renderer/signin.js',
+  'src/renderer/signin.css',
   'src/renderer/shared.js',
   'src/renderer/theme.css',
   'src/renderer/audio.js',
@@ -39,7 +42,7 @@ const FILES = [
 // Parts of the program that load without Electron, and the packages they use.
 const MODULES = [
   './defaults', './store', './context', './placement', './script', './llm', './stt', './engine',
-  './extract', './preset', './copy', './prices', './usage',
+  './extract', './preset', './copy', './prices', './usage', './google', './drive', './device', './backup',
   'ws', 'jszip', 'mammoth',
 ];
 

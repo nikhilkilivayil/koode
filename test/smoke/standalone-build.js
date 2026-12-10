@@ -23,7 +23,9 @@ const appDir = path.resolve(process.argv[2]);
   source.saveMode({ name: 'Stays behind', context: 'Not ticked.' });
   source.setSettings({ outputLanguage: 'Malayalam', activeModeId: mode.id, userName: 'Owner of the first Mac' });
 
-  const preset = sealPreset(buildPayload(source, { keys: source.getKeys(), modeIds: [mode.id] }));
+  // With KOODE_SMOKE_SIGNIN the first Mac had Google sign-in set up, and the copy carries it.
+  const google = process.env.KOODE_SMOKE_SIGNIN ? { id: 'koode-test.apps.googleusercontent.com', secret: 'test-client-secret' } : null;
+  const preset = sealPreset(buildPayload(source, { keys: source.getKeys(), modeIds: [mode.id], google }));
   const { packages } = await writeAppFolder({ root, appDir, preset, version: require('../../package.json').version, arch: process.arch });
   fs.writeFileSync(path.join(appDir, '..', 'expect.json'), JSON.stringify({ modeId: mode.id, packages }));
   console.log(`INFO  copy put together in ${appDir} (${packages} packages)`);

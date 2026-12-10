@@ -3,3 +3,6 @@ dist/
 .DS_Store
 logs/
 *.dmg
+# The file Google gives for an OAuth client: chosen in Settings > Account, never kept in the repository
+client_secret*.json
+*.apps.googleusercontent.com.json

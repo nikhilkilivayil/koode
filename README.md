@@ -54,6 +54,45 @@ Call-കൾക്കിടയിൽ കൂടെ നിൽക്കുന്ന 
 - **Log:** ആ Mac-ൽ `~/Library/Logs/Koode/koode.log` (Settings › About › Diagnostics log › Show). എന്തെങ്കിലും പ്രശ്നം വന്നാൽ ഈ file ആണ് നോക്കേണ്ടത്.
 - Installed copy-യിൽ "Another Mac" page ഇല്ല: installer ഉണ്ടാക്കുന്നത് Koode set ചെയ്ത Mac-ൽ മാത്രം.
 
+## Google login-ഉം backup-ഉം
+
+Settings › **Account**. ഇത് set ചെയ്താൽ:
+
+- Koode തുറക്കും മുമ്പ് **Google-ൽ sign in** ചെയ്യാൻ ചോദിക്കും (ഈ Mac-ലും, ഇവിടെ നിന്ന് ഉണ്ടാക്കുന്ന installer-കളിലും).
+- Sign in ചെയ്തയാളുടെ sessions (transcript, ചോദ്യോത്തരങ്ങൾ, notes), modes-ഉം അവയുടെ files-ഉം, settings, usage കണക്ക് എന്നിവ **അവരുടെ സ്വന്തം Google Drive-ൽ** "Koode App Data" എന്ന folder-ൽ backup ആകും.
+- അതേ Google account-ൽ മറ്റൊരു Mac-ൽ sign in ചെയ്താൽ എല്ലാം അവിടെ തിരികെ വരും.
+
+Set ചെയ്യാത്തിടത്തോളം Koode പഴയതുപോലെ, login ഇല്ലാതെ, ഓടും.
+
+**ഒരു തവണ ചെയ്യേണ്ട setup (Google Cloud, സൗജന്യം)**
+
+Google login ഉള്ള ഏത് app-ഉം Google-ൽ ഒരു തവണ register ചെയ്യണം. Koode set ചെയ്ത Mac-ന്റെ ഉടമയുടെ Google account-ൽ:
+
+1. [console.cloud.google.com](https://console.cloud.google.com)-ൽ ഒരു project ഉണ്ടാക്കുക (പേര്: Koode).
+2. APIs & Services › Library-ൽ **Google Drive API** തിരഞ്ഞ് **Enable** ചെയ്യുക.
+3. **Google Auth Platform** › Branding: app name (Koode), support email. Audience: **External**. (എല്ലാവരും നിങ്ങളുടെ സ്ഥാപനത്തിന്റെ Google Workspace accounts ആണെങ്കിൽ Internal മതി; അപ്പോൾ പുറത്തുള്ള ആർക്കും sign in ചെയ്യാൻ പറ്റില്ല, step 4 വേണ്ട.)
+4. Audience page-ൽ **Publish app** അമർത്തുക. ഇത് ചെയ്തില്ലെങ്കിൽ app "Testing"-ൽ നിൽക്കും: test users ആയി ചേർത്തവർക്ക് മാത്രം sign in ചെയ്യാം, ഓരോ 7 ദിവസവും വീണ്ടും sign in ചെയ്യേണ്ടിവരും.
+5. Data Access › Add or remove scopes: `.../auth/drive.file`, `openid`, `userinfo.email`, `userinfo.profile` എന്നിവ ചേർക്കുക.
+6. Clients › Create client › Application type: **Desktop app** › Create. വരുന്ന window-ൽ നിന്ന് **Download JSON** ചെയ്യുക.
+7. Koode-ൽ Settings › Account › **Choose the file…** അമർത്തി ആ file തിരഞ്ഞെടുക്കുക, പിന്നെ **Sign in with Google**.
+
+ആ file-ലുള്ളത് (client ID, client secret) keys-ന്റെ കൂടെ, Keychain കൊണ്ട് encrypt ചെയ്ത്, ഈ Mac-ൽ സൂക്ഷിക്കും; installer-ലും കൂടെ പോകും. GitHub-ലേക്ക് പോകില്ല. Download ചെയ്ത file പിന്നെ delete ചെയ്യാം.
+
+**അറിഞ്ഞിരിക്കേണ്ടത്**
+
+- **Sign in നടക്കുന്നത് browser-ൽ**, Google-ന്റെ സ്വന്തം page-ൽ. Koode password കാണുന്നില്ല.
+- **Drive-ൽ Koode-ന് കിട്ടുന്ന അനുവാദം:** അത് സ്വയം ഉണ്ടാക്കുന്ന folder-ഉം files-ഉം മാത്രം (`drive.file`). Drive-ലെ മറ്റൊന്നും അതിന് കാണാനോ തൊടാനോ പറ്റില്ല. Google-ന്റെ page-ൽ Drive-ന്റെ box untick ചെയ്താൽ sign in ആകും, backup നടക്കില്ല.
+- **API keys ഒരിക്കലും backup-ൽ ഇല്ല.** അവ ആ Mac-ൽ മാത്രം. പുതിയ Mac-ൽ keys വരുന്നത് installer വഴിയോ Settings › AI & keys വഴിയോ ആണ്.
+- **എപ്പോൾ backup:** Koode തുറന്ന് ഒരു നിമിഷം കഴിഞ്ഞ്, എന്തെങ്കിലും മാറി കുറച്ച് കഴിഞ്ഞ്, ഓരോ 15 മിനിറ്റിലും. Call കേൾക്കുന്ന സമയത്ത് ഒന്നും അയക്കില്ല. Settings › Account-ൽ **Back up now** ഉണ്ട്.
+- **Delete:** Koode-ൽ ഒരു session-ഓ mode-ഓ delete ചെയ്താൽ Drive-ൽ അത് bin-ലേക്ക് പോകും (30 ദിവസം അവിടെ നിന്ന് തിരിച്ചെടുക്കാം), അതേ account-ലുള്ള മറ്റ് Macs-ലും മാറും. Drive-ൽ നേരിട്ട് ഒരു file-ഓ folder മുഴുവനോ കളഞ്ഞാൽ Mac-ൽ നിന്ന് ഒന്നും പോകില്ല; അടുത്ത backup-ൽ അത് വീണ്ടും അവിടെ വരും.
+- **രണ്ട് Macs-ൽ ഒരേ session മാറ്റിയാൽ** അവസാനം മാറ്റിയത് നിൽക്കും.
+- **ഓരോ account-നും സ്വന്തം data:** ഒരു Mac-ൽ ആദ്യം sign in ചെയ്യുന്നയാൾക്ക് അവിടെ അതുവരെ ഉള്ള data കിട്ടും. പിന്നീട് മറ്റൊരാൾ sign in ചെയ്താൽ അവർക്ക് ഒഴിഞ്ഞ, സ്വന്തം ഇടം; ആദ്യത്തെയാളുടെ sessions അവർ കാണില്ല, അവരുടെ Drive-ലേക്ക് പോകുകയുമില്ല. Keys മാത്രം ആ Mac-ൽ എല്ലാവർക്കും ഒന്നാണ്.
+- **Usage:** ഓരോ Mac-ഉം അതിന്റെ കണക്ക് വെവ്വേറെ backup ചെയ്യും. Settings › Usage-ൽ "Your other Macs" എന്നതിൽ നിങ്ങളുടെ മറ്റ് Macs-ന്റെ തുകയും ആകെയും കാണാം.
+- **Sign out:** Koode വീണ്ടും തുറന്ന് sign-in ചോദിക്കും. Data Drive-ലും ആ Mac-ലും നിൽക്കും.
+- **Google sign-in പിന്നീട് തീർന്നാൽ** (password മാറ്റി, access പിൻവലിച്ചു): Koode തുറന്നുതന്നെ ഇരിക്കും; Settings › Account-ൽ വീണ്ടും sign in ചെയ്യുന്നതുവരെ backup നിൽക്കും.
+- **Login വേണ്ടെന്ന് വെക്കാൻ:** Koode set ചെയ്ത Mac-ൽ Settings › Account › Take sign-in off. Installed copy-യിൽ ഇത് മാറ്റാൻ പറ്റില്ല; അത് installer-നെ പിന്തുടരും.
+- Login ഒരു പൂട്ടല്ല: installer-ൽ keys ഉള്ളിടത്തോളം, ആ file കയ്യിലുള്ളയാൾക്ക് keys എടുക്കാൻ login തടസ്സമല്ല. ആർക്കൊക്കെ sign in ചെയ്യാം എന്ന് നിയന്ത്രിക്കുന്നത് Google Cloud-ലെ Audience ആണ് (Internal, അല്ലെങ്കിൽ Testing-ലെ test users).
+
 ## ഉപയോഗം
 
 | ചെയ്യേണ്ടത് | എങ്ങനെ |
@@ -126,7 +165,8 @@ Settings › **Usage**-ൽ Koode നിങ്ങളുടെ keys-ൽ എത്�
 
 - ചോദ്യങ്ങളും screenshots-ഉം: Anthropic-ലേക്ക്.
 - Call audio: ElevenLabs-ലേക്ക് (നിശബ്ദത അയക്കില്ല).
-- Sessions, modes, ഫയലുകൾ, keys: ഈ Mac-ൽ മാത്രം, `~/Library/Application Support/Koode/data`. Keys macOS Keychain കൊണ്ട് encrypt ചെയ്താണ് സൂക്ഷിക്കുന്നത്.
+- Sessions, modes, ഫയലുകൾ, keys: ഈ Mac-ൽ, `~/Library/Application Support/Koode/data`. Keys macOS Keychain കൊണ്ട് encrypt ചെയ്താണ് സൂക്ഷിക്കുന്നത്.
+- Google sign-in set ചെയ്തിട്ടുണ്ടെങ്കിൽ: sessions, modes, settings, usage കണക്ക് എന്നിവ sign in ചെയ്തയാളുടെ Google Drive-ലെ "Koode App Data" folder-ലും (മുകളിലെ "Google login-ഉം backup-ഉം" കാണുക). Keys അവിടെ പോകില്ല. Sign-in token-ഉം Google client-ഉം `device.json`-ൽ, Keychain കൊണ്ട് encrypt ചെയ്ത്.
 - ഉപയോഗത്തിന്റെ കണക്ക് (Settings › Usage): അതേ folder-ലെ `usage.json`. അതിൽ ദിവസം തിരിച്ചുള്ള tokens-ന്റെ എണ്ണവും audio-യുടെ നീളവും തുകയും മാത്രം; സംസാരിച്ചതോ ചോദിച്ചതോ അതിലില്ല.
 - മറ്റൊരു Mac-നുള്ള installer ഉണ്ടാക്കുമ്പോൾ മാത്രം, നിങ്ങൾ തിരഞ്ഞെടുത്ത keys-ഉം modes-ഉം ആ file-ലേക്ക് പോകും (മുകളിലെ "മറ്റൊരു Mac-ൽ install ചെയ്യാൻ" കാണുക).
 
@@ -153,12 +193,13 @@ python3 test/ui/shots.py /tmp/shots   # pages in headless Chromium + screenshots
 test/smoke/run.sh    # മുഴുവൻ app, stand-in services കൊണ്ട്
 test/smoke/standalone.sh   # മറ്റൊരു Mac-ൽ install ചെയ്ത copy ആയി
 test/smoke/earlier.sh      # പഴയ പതിപ്പ് ഉപയോഗിച്ച Mac-ലെ ആദ്യ തുടക്കം: log-ൽ നിന്ന് ഉപയോഗത്തിന്റെ കണക്ക് എടുക്കൽ
+test/smoke/account.sh      # Google sign-in, backup, രണ്ടാമത്തെ Mac-ൽ restore (stand-in Google: test/fake-google.js)
 npm run package      # dist/Koode-darwin-<arch>/Koode.app (പുറംചട്ട; മാറ്റമില്ലെങ്കിൽ ഒന്നും ചെയ്യില്ല)
 node scripts/package.mjs --force   # പുറംചട്ട നിർബന്ധമായി വീണ്ടും build ചെയ്യാൻ
 ```
 
 ഘടന:
 
-- `src/main/` — main process: `main.js` (windows, tray, shortcuts, IPC), `engine.js` (chat, live session, summary), `llm.js` (Anthropic streaming), `stt.js` (ElevenLabs realtime), `context.js` (prompts, file retrieval), `store.js` (local data), `extract.js` (file text), `capture.js` (screenshot), `usage.js` (ഉപയോഗത്തിന്റെ കണക്ക്), `prices.js` (വിലകൾ), `copy.js` / `preset.js` (മറ്റൊരു Mac-നുള്ള installer).
+- `src/main/` — main process: `main.js` (windows, tray, shortcuts, IPC), `engine.js` (chat, live session, summary), `llm.js` (Anthropic streaming), `stt.js` (ElevenLabs realtime), `context.js` (prompts, file retrieval), `store.js` (local data), `extract.js` (file text), `capture.js` (screenshot), `usage.js` (ഉപയോഗത്തിന്റെ കണക്ക്), `prices.js` (വിലകൾ), `copy.js` / `preset.js` (മറ്റൊരു Mac-നുള്ള installer), `google.js` (Google sign-in), `device.js` (ഈ Mac-ലെ account), `drive.js` (Drive), `backup.js` (backup-ഉം restore-ഉം).
 - `src/preload/preload.js` — pages-നും main process-നും ഇടയിലെ ഏക പാലം.
-- `src/renderer/` — bar (`overlay.*`), settings (`settings.*`), audio capture (`audio.js`).
+- `src/renderer/` — bar (`overlay.*`), settings (`settings.*`), sign-in window (`signin.*`), audio capture (`audio.js`).

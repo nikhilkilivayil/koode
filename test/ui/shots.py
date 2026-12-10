@@ -9,6 +9,7 @@ out.mkdir(parents=True, exist_ok=True)
 mock = (root / 'test/ui/mock-api.js').read_text()
 overlay = (root / 'src/renderer/overlay.html').as_uri()
 settings = (root / 'src/renderer/settings.html').as_uri()
+signin = (root / 'src/renderer/signin.html').as_uri()
 problems = []
 
 def watch(page):
@@ -348,7 +349,7 @@ with sync_playwright() as p:
     sp.set_viewport_size({'width': 940, 'height': 680})
     watch(sp)
     sp.add_init_script(mock)
-    for name in ['general', 'keys', 'usage', 'modes', 'shortcuts', 'copy', 'about']:
+    for name in ['general', 'account', 'keys', 'usage', 'modes', 'shortcuts', 'copy', 'about']:
         sp.goto(settings + '#' + name)
         sp.wait_for_selector('h1')
         sp.wait_for_timeout(250)
@@ -537,6 +538,160 @@ with sync_playwright() as p:
     sp.wait_for_timeout(120)
     sp.wait_for_selector('.make .btn:not([disabled])')
     assert sp.locator('.errors').count() == 0 and sp.locator('.card.done').count() == 0
+    # Account: Google sign-in and the backup.
+    def account_calls():
+        return [c[0] for c in sp.evaluate('window.__calls') if c[0].startswith('account:') or c[0].startswith('backup:')]
+    sp.goto(settings + '#account')
+    sp.wait_for_selector('h1')
+    assert sp.locator('h1').inner_text() == 'Account'
+    assert [n.strip() for n in sp.locator('.side .nav').all_inner_texts()] == ['General', 'Account', 'AI & keys', 'Usage', 'Modes', 'Shortcuts', 'Another Mac', 'About']
+    assert 'Koode opens for anyone who uses this Mac' in sp.locator('.lead').inner_text() and sp.locator('.pill').inner_text() == 'Off'
+    assert sp.locator('.steps-list li').count() == 4 and 'Desktop app' in sp.locator('.steps-list').inner_text()
+    # The wrong file: what is wrong with it is said, and nothing is set up.
+    sp.evaluate("window.__setupAnswer = { ok: false, message: 'This file is for a client of the type “Web application”. Koode needs one of the type “Desktop app”.' }")
+    sp.click('[data-account=setup]')
+    sp.wait_for_selector('#account-said')
+    assert 'Desktop app' in sp.locator('#account-said').inner_text() and sp.locator('.pill').inner_text() == 'Off'
+    shot(sp, '30-account-wrong-file')
+    # Closing the file window without choosing is not a failure.
+    sp.evaluate("window.__setupAnswer = { ok: false, canceled: true }")
+    sp.click('[data-account=setup]')
+    sp.wait_for_timeout(80)
+    assert sp.locator('#account-said').count() == 0
+    # The right file: sign-in is set up, and the page offers to sign in.
+    sp.evaluate("window.__setupAnswer = null")
+    sp.click('[data-account=setup]')
+    sp.wait_for_selector('[data-account=signin]')
+    assert 'From its next start, Koode asks for it' in sp.locator('.lead').inner_text()
+    assert 'Koode asks for sign-in on this Mac' in sp.locator('.page').inner_text()
+    shot(sp, '31-account-set-up')
+    # Signing in: the button waits for the browser, and can be cancelled.
+    sp.evaluate("window.__holdSignIn = true")
+    sp.click('[data-account=signin]')
+    sp.wait_for_timeout(60)
+    assert sp.locator('[data-account=signin]').inner_text() == 'Waiting for Google in your browser…' and sp.locator('[data-account=signin]').is_disabled()
+    sp.locator('.btn', has_text='Cancel').click()
+    sp.wait_for_timeout(80)
+    assert sp.locator('[data-account=signin]').inner_text() == 'Sign in with Google' and sp.locator('#account-said').count() == 0
+    # A sign-in that Google refuses is told in its words.
+    sp.evaluate("() => { window.__holdSignIn = false; window.__signinAnswer = { ok: false, message: 'Google does not accept the sign-in setup of this copy of Koode (the OAuth client). It has to be a “Desktop app” client that still exists.' }; }")
+    sp.click('[data-account=signin]')
+    sp.wait_for_selector('#account-said')
+    assert 'does not accept the sign-in setup' in sp.locator('#account-said').inner_text()
+    # And one that goes through: who it is, and the backup.
+    sp.evaluate("window.__signinAnswer = null")
+    sp.click('[data-account=signin]')
+    sp.wait_for_selector('#account-pill')
+    assert sp.locator('#account-pill').inner_text() == 'Signed in' and sp.locator('#account-said').count() == 0
+    assert 'Nikhil K' in sp.locator('.page').inner_text() and 'nikhil@example.com' in sp.locator('.page').inner_text()
+    assert sp.locator('#backup-line').inner_text() == 'Up to date 4 minutes ago: 14 sessions, 6 modes, your settings and the usage count.', sp.locator('#backup-line').inner_text()
+    assert 'Google Drive › Koode App Data' in sp.locator('.page').inner_text() and 'Never the API keys' in sp.locator('.page').inner_text()
+    shot(sp, '32-account-signed-in')
+    sp.click('[data-account=backup]')
+    sp.wait_for_timeout(30)
+    assert sp.locator('#backup-line').inner_text() == 'Backing up…' and sp.locator('[data-account=backup]').is_disabled()
+    sp.wait_for_function("document.querySelector('#backup-line').textContent.startsWith('Up to date just now')") if False else sp.wait_for_timeout(150)
+    assert sp.locator('#backup-line').inner_text().startswith('Up to date just now'), sp.locator('#backup-line').inner_text()
+    sp.locator('.btn', has_text='Open in Google Drive').click()
+    assert account_calls()[-2:] == ['backup:now', 'backup:open'], account_calls()
+    # Trouble with the backup is said where the backup is, with when it last worked.
+    sp.evaluate("window.__backupAnswer = { ok: false, code: 'full', message: 'Your Google Drive is full, so nothing more can be backed up until there is room.' }")
+    sp.click('[data-account=backup]')
+    sp.wait_for_timeout(150)
+    assert sp.locator('#backup-line').inner_text().startswith('Your Google Drive is full') and 'The last backup was just now.' in sp.locator('#backup-line').inner_text()
+    shot(sp, '33-account-backup-trouble')
+    # Google has ended the sign-in: Koode stays open, and asks for it again here.
+    sp.evaluate("() => { Object.assign(__state.account, { needsSignIn: true, backup: null }); __emit('state', __state); }")
+    sp.wait_for_timeout(80)
+    assert sp.locator('#account-pill').inner_text() == 'Needs attention' and 'Google asks for the sign-in again' in sp.locator('.page').inner_text()
+    assert sp.locator('#backup-line').inner_text() == 'Off until the sign-in above is put right.' and sp.locator('[data-account=backup]').is_disabled()
+    # Signed in without the Drive box ticked.
+    sp.evaluate("() => { Object.assign(__state.account, { needsSignIn: false, drive: false }); __emit('state', __state); }")
+    sp.wait_for_timeout(80)
+    assert 'The backup is off' in sp.locator('.page').inner_text() and 'leave the Google Drive box ticked' in sp.locator('.page').inner_text()
+    shot(sp, '34-account-no-drive')
+    sp.evaluate("() => { Object.assign(__state.account, { drive: true, backup: { running: false, lastAt: Date.now() - 60000, error: null, sessions: 14, modes: 6, folderId: 'folder-1' } }); __emit('state', __state); }")
+    # Signing out and taking the setup off both ask to be pressed twice.
+    sp.click('[data-account=signout]')
+    assert sp.locator('[data-account=signout]').inner_text() == 'Press again to sign out' and 'account:signout' not in account_calls()
+    sp.locator('.side .nav', has_text='General').click()
+    sp.locator('.side .nav', has_text='Account').click()
+    assert sp.locator('[data-account=signout]').inner_text() == 'Sign out', 'leaving the page forgets the first press'
+    sp.click('[data-account=remove]')
+    assert sp.locator('[data-account=remove]').inner_text() == 'Press again to take it off' and 'the backup stops' in sp.locator('.page').inner_text()
+    sp.click('[data-account=signout]')
+    sp.click('[data-account=signout]')
+    sp.wait_for_selector('[data-account=signin]')
+    assert account_calls()[-1] == 'account:signout'
+    sp.click('[data-account=remove]')
+    sp.click('[data-account=remove]')
+    sp.wait_for_selector('[data-account=setup]')
+    assert account_calls()[-1] == 'account:removeSetup' and sp.locator('.pill').inner_text() == 'Off'
+    # The installer page says when sign-in goes along.
+    sp.locator('.side .nav', has_text='Another Mac').click()
+    assert sp.locator('#copy-signin').count() == 0
+    sp.evaluate("() => { __state.account.setUp = true; __emit('state', __state); }")
+    sp.wait_for_timeout(80)
+    assert 'asks whoever opens it to sign in' in sp.locator('#copy-signin').inner_text()
+    sp.evaluate("() => { __state.account.setUp = false; __emit('state', __state); }")
+    # Usage: the person's other Macs, when the backup has brought their counts.
+    sp.goto(settings + '#usage')
+    sp.wait_for_selector('.spend')
+    assert sp.locator('#other-macs').count() == 0
+    sp.evaluate("() => { const u = JSON.parse(JSON.stringify(window.__usage)); u.others = [{ name: 'Office iMac', periods: JSON.parse(JSON.stringify(u.periods)) }]; window.__usage = u; __emit('usage', u); }")
+    sp.wait_for_selector('#other-macs')
+    rows = sp.locator('#other-macs .item')
+    assert rows.count() == 2 and 'Office iMac' in rows.nth(0).inner_text() and '₹194.86' in rows.nth(0).inner_text()
+    assert 'All your Macs' in rows.nth(1).inner_text() and '₹389.72' in rows.nth(1).inner_text(), rows.nth(1).inner_text()
+    assert 'The table at the top is this Mac.' in sp.locator('.page').inner_text()
+    sp.locator('#other-macs').scroll_into_view_if_needed()
+    shot(sp, '35-usage-other-macs')
+    sp.evaluate("() => { delete window.__usage.others; }")
+
+    # The sign-in window: what Koode opens with when sign-in is set up and nobody is signed in.
+    gate = ctx.new_page()
+    gate.set_viewport_size({'width': 460, 'height': 640})
+    watch(gate)
+    gate.add_init_script(mock)
+    gate.add_init_script("window.addEventListener('DOMContentLoaded', () => { Object.assign(window.__state.account, { setUp: true }); });")
+    gate.goto(signin)
+    gate.wait_for_selector('#go')
+    assert gate.locator('h1').inner_text() == 'Sign in to Koode' and gate.locator('#go').inner_text() == 'Sign in with Google'
+    assert 'null' not in gate.locator('body').inner_text() and 'undefined' not in gate.locator('body').inner_text()
+    assert gate.locator('.points li').count() == 3 and 'Koode App Data' in gate.locator('.points').inner_text() and 'never part of the backup' in gate.locator('.points').inner_text()
+    assert gate.evaluate('document.documentElement.scrollHeight <= window.innerHeight'), 'everything fits the window without scrolling'
+    shot(gate, '36-sign-in')
+    gate.evaluate("window.__holdSignIn = true")
+    gate.click('#go')
+    gate.wait_for_selector('#cancel')
+    assert gate.locator('#go').inner_text() == 'Waiting for Google in your browser…' and gate.locator('#go').is_disabled()
+    shot(gate, '37-sign-in-waiting')
+    gate.click('#cancel')
+    gate.wait_for_timeout(80)
+    assert gate.locator('#cancel').count() == 0 and gate.locator('.problem').count() == 0 and gate.locator('#go').is_enabled()
+    # The longest thing Koode says here still fits the window.
+    long_trouble = 'Google does not accept the sign-in setup of this copy of Koode (the OAuth client). It has to be a “Desktop app” client that still exists.'
+    gate.evaluate("(message) => { window.__holdSignIn = false; window.__signinAnswer = { ok: false, message }; }", long_trouble)
+    gate.click('#go')
+    gate.wait_for_selector('.problem')
+    assert gate.locator('.problem').inner_text() == long_trouble
+    assert gate.evaluate('document.documentElement.scrollHeight <= window.innerHeight'), 'the window does not need scrolling'
+    shot(gate, '38-sign-in-trouble')
+    # The way out is offered where Koode was set up, and takes two presses.
+    gate.click('#without')
+    assert 'Press again' in gate.locator('#without').inner_text() and 'account:removeSetup' not in [c[0] for c in gate.evaluate('window.__calls')]
+    gate.click('#without')
+    assert [c[0] for c in gate.evaluate('window.__calls')][-1] == 'account:removeSetup'
+    gate.click('#quit')
+    assert [c[0] for c in gate.evaluate('window.__calls')][-1] == 'app:quit'
+    # An installed copy has no way out but signing in or quitting.
+    gate.evaluate("() => { Object.assign(__state.account, { setUp: true, setupMac: false, error: '' }); __emit('account', __state.account); }")
+    gate.wait_for_timeout(60)
+    assert gate.locator('#without').count() == 0 and gate.locator('#quit').count() == 1
+    gate.close()
+    sp.goto(settings + '#copy')
+    sp.wait_for_selector('.make .btn')
+
     # Where an installer cannot be made, the page says why and the button is held.
     sp.evaluate("() => { __state.app.copy = { available: false, reason: 'Open Koode with Start.command first. The installer is made from the built app.', chip: '', minMacOS: '13' }; __emit('state', __state); }")
     sp.wait_for_timeout(80)

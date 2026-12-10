@@ -1,0 +1,128 @@
+/* The window Koode opens with when sign-in is set up and nobody is signed in. */
+
+html,
+body {
+  height: 100%;
+  background: var(--ink-900);
+}
+
+.drag {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 44px;
+  -webkit-app-region: drag;
+}
+
+.signin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  padding: 64px 44px 26px;
+  text-align: center;
+}
+
+.signin .mark {
+  margin-bottom: 18px;
+}
+
+.signin h1 {
+  margin: 0 0 8px;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.signin .lead {
+  margin: 0 0 26px;
+  max-width: 340px;
+  color: var(--muted);
+}
+
+.signin .go {
+  width: 100%;
+  max-width: 320px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--lamp);
+  color: var(--lamp-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.signin .go:hover {
+  background: var(--lamp-strong);
+}
+
+.signin .go:disabled {
+  background: var(--ink-700);
+  color: var(--muted);
+}
+
+.signin .link {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.signin .link:hover {
+  color: var(--text);
+}
+
+.signin .problem {
+  margin: 16px 0 0;
+  max-width: 340px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ember-soft);
+  color: #ffb4ac;
+  font-size: 12.5px;
+  text-align: left;
+  user-select: text;
+}
+
+.signin .points {
+  margin: 26px 0 0;
+  padding: 0;
+  max-width: 340px;
+  list-style: none;
+  text-align: left;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.signin .points li {
+  position: relative;
+  padding-left: 14px;
+}
+
+.signin .points li + li {
+  margin-top: 7px;
+}
+
+.signin .points li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-600);
+}
+
+.signin .foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.signin .foot .link {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--faint);
+}

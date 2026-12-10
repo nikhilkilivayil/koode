@@ -768,3 +768,15 @@ input.rate::-webkit-inner-spin-button {
   flex: none;
   gap: 8px;
 }
+
+/* account */
+.steps-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.steps-list li + li {
+  margin-top: 4px;
+}

@@ -21,6 +21,10 @@ const { extractFile, SUPPORTED } = require('./extract');
 const { formatClock } = require('./context');
 const { placeBar, overNothing, miniSpot } = require('./placement');
 const { sealPreset, buildPayload, takePreset } = require('./preset');
+const { GoogleSignIn, readClientFile, tokenSource } = require('./google');
+const { Drive } = require('./drive');
+const { Device } = require('./device');
+const { Backup, ROOT_NAME } = require('./backup');
 const { makeInstaller, chipName, MIN_MACOS } = require('./copy');
 
 const isMac = process.platform === 'darwin';
@@ -566,7 +570,7 @@ function openSettings(page = 'general') {
 }
 
 function allWindows() {
-  return [overlay, settingsWin].filter((w) => w && !w.isDestroyed());
+  return [overlay, settingsWin, signInWin].filter((w) => w && !w.isDestroyed());
 }
 
 // "Hide from screen sharing": windows are left out of screen capture, and the
@@ -636,8 +640,9 @@ function buildAppMenu() {
       submenu: [
         { role: 'about' },
         { type: 'separator' },
-        { label: 'Settings…', click: () => openSettings('general') },
-        ...(STANDALONE ? [] : [{ label: 'Install on Another Mac…', click: () => openSettings('copy') }]),
+        // Until someone has signed in there is nothing to set.
+        ...(booted ? [{ label: 'Settings…', click: () => openSettings('general') }] : []),
+        ...(booted && !STANDALONE ? [{ label: 'Install on Another Mac…', click: () => openSettings('copy') }] : []),
         { type: 'separator' },
         { role: 'hide' },
         { role: 'hideOthers' },
@@ -729,6 +734,7 @@ function publicState() {
       overlay: { up: place.up && !mini, max: barBox + place.room, mini },
     },
     settings,
+    account: accountState(),
     keys: store.hasKeys(),
     modes: store.listModes(),
     shortcuts: defaults.mergedShortcuts(settings.shortcuts).map((s) => ({
@@ -810,22 +816,43 @@ function sessionMarkdown(record) {
 let usage = null;
 
 function usageState() {
+  // The person's other Macs, when they are signed in: each keeps its own
+  // count, and the backup brings the others' here (backup.js).
+  const others = [];
+  for (const other of backup ? backup.otherMacs() : []) {
+    try {
+      others.push({ name: other.name, periods: new UsageLedger(other.file).summary().periods });
+    } catch { /* a count that cannot be read is left out */ }
+  }
   return {
     ...usage.summary(),
+    others,
     prices: { asOf: PRICES_AS_OF, audioPerHour: ELEVENLABS_PER_HOUR, known: Object.keys(CLAUDE_PRICES) },
   };
 }
 
-function startUsage() {
-  usage = new UsageLedger(path.join(store.baseDir, 'usage.json'), {
+function tellUsage() {
+  if (usage && settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('usage', usageState());
+}
+
+// The count of whoever uses Koode now: kept with their data.
+function openLedger(dir) {
+  usage = new UsageLedger(path.join(dir, 'usage.json'), {
     onChange: () => {
-      if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('usage', usageState());
+      tellUsage();
+      pokeBackup(60 * 1000);
     },
   });
-  if (!usage.isNew) return null;
+}
+
+function takeEarlierUse() {
+  const ledger = new UsageLedger(path.join(baseDir, 'usage.json'));
+  if (!ledger.isNew) return null;
   // Counting starts with this run. What the diagnostics log still holds from
   // before is taken in once, so that the page does not open on zero: the log
-  // itself and whatever was put aside from it, oldest first.
+  // itself and whatever was put aside from it, oldest first. It goes to the
+  // count kept in the data folder itself, which is that of whoever used this
+  // Mac before sign-in existed.
   //
   // This has to come before the first line of this run goes into the log.
   // Writing that line puts a long log aside (diag), over the one put aside
@@ -841,8 +868,8 @@ function startUsage() {
       text += `${fs.readFileSync(path.join(LOG_DIR, name), 'utf8')}\n`;
     } catch { /* gone, or not to be read */ }
   }
-  const taken = usage.importLog(text, { model: store.getSettings().model });
-  usage.flush();
+  const taken = ledger.importLog(text, { model: baseStore.getSettings().model });
+  ledger.flush();
   return taken.claude || taken.audio ? taken : null;
 }
 
@@ -850,6 +877,307 @@ function meter(event) {
   if (!usage || !event) return;
   if (event.service === 'claude') usage.addClaude(event);
   else if (event.service === 'elevenlabs') usage.addAudio(event);
+}
+
+// ---- sign-in and backup ---------------------------------------------------------
+// When Google sign-in is set up on this Mac (device.js), Koode asks for it
+// before it opens, keeps each account's data apart, and keeps a copy of that
+// data in a folder of the person's own Google Drive (google.js, drive.js,
+// backup.js). Without the setup none of this is in the way.
+
+let device = null; // this Mac: its id, the sign-in setup, who is signed in
+let cipher = {};
+let baseDir = '';
+let baseStore = null; // the store of the data folder itself: the keys, and the first account's data
+let booted = false; // the bar is up; until then only the sign-in window is
+let bootDone = () => {};
+const whenBooted = new Promise((resolve) => {
+  bootDone = resolve;
+});
+let signInWin = null;
+let signing = null; // a sign-in that is waiting for the browser
+let authError = '';
+let backup = null;
+let backupTimer = null;
+let backupEvery = null;
+// The test driver stands in for the browser and for a restart.
+const stand = { open: null, restart: null };
+
+// A stand-in for Google, for the tests only.
+function googleEnds() {
+  const fake = process.env.KOODE_TEST_HOOK ? process.env.KOODE_GOOGLE : '';
+  return fake
+    ? { auth: { auth: `${fake}/o/oauth2/v2/auth`, token: `${fake}/token` }, drive: { base: fake } }
+    : { auth: {}, drive: {} };
+}
+
+function macName() {
+  return String(os.hostname() || '').replace(/\.(local|lan|home)$/i, '').replace(/-/g, ' ').trim() || 'This Mac';
+}
+
+function accountState() {
+  const account = device.account();
+  const tokens = account ? device.tokens() : null;
+  return {
+    setUp: device.gate(), // Google sign-in is set up in this copy
+    setupMac: !STANDALONE, // and can be set up or taken away here
+    account, // { sub, email, name } or null
+    drive: Boolean(tokens && tokens.drive), // Koode may use its folder in their Drive
+    needsSignIn: device.needsSignIn(),
+    signingIn: Boolean(signing),
+    error: authError,
+    folderName: ROOT_NAME,
+    backup: backup ? backup.status() : null,
+  };
+}
+
+// Who is signed in and how the backup stands is shown in Settings and in the
+// sign-in window. The bar is left alone: a backup that starts or ends in the
+// background is no reason to draw it again under someone who is typing.
+function tellAccount() {
+  if (signInWin && !signInWin.isDestroyed()) signInWin.webContents.send('account', accountState());
+  if (booted && settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('state', publicState());
+}
+
+// Starts Koode again, for another account's data (or none) to be in use.
+function restart() {
+  if (stand.restart) {
+    stand.restart();
+    return;
+  }
+  app.relaunch();
+  app.quit();
+}
+
+function openSignIn() {
+  if (signInWin && !signInWin.isDestroyed()) {
+    signInWin.show();
+    signInWin.focus();
+    return;
+  }
+  signInWin = new BrowserWindow({
+    width: 460,
+    height: 640,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: `Sign in to ${defaults.APP_NAME}`,
+    backgroundColor: '#14111a',
+    titleBarStyle: isMac ? 'hiddenInset' : 'default',
+    acceptFirstMouse: true,
+    show: false,
+    webPreferences: webPreferences(),
+  });
+  lockDown(signInWin);
+  signInWin.setMenuBarVisibility(false);
+  signInWin.loadFile(path.join(RENDERER, 'signin.html'));
+  signInWin.once('ready-to-show', () => signInWin && signInWin.show());
+  signInWin.on('closed', () => {
+    signInWin = null;
+    // Closed without signing in: there is no bar to leave running.
+    if (!booted && !quitting) app.quit();
+  });
+}
+
+function closeSignIn() {
+  if (signInWin && !signInWin.isDestroyed()) signInWin.close();
+}
+
+// Sends the person to Google in their browser and waits for them to come back.
+async function signInWithGoogle() {
+  if (signing) return { ok: false, message: 'A sign-in is already going on. Finish it in the browser.' };
+  const client = device.client();
+  if (!client) return { ok: false, message: 'Google sign-in is not set up in this copy of Koode.' };
+  signing = new GoogleSignIn({ client, endpoints: googleEnds().auth });
+  authError = '';
+  tellAccount();
+  const before = device.account();
+  try {
+    const result = await signing.signIn({
+      open: (url) => (stand.open ? stand.open(url) : shell.openExternal(url)),
+      loginHint: before ? before.email : '',
+    });
+    signing = null;
+    device.signIn({ profile: result.profile, refresh: result.refresh, drive: result.drive });
+    diag('auth:signed-in', { drive: result.drive, again: Boolean(before && before.sub === result.profile.sub) });
+    if (!booted) {
+      boot();
+      closeSignIn();
+      showOverlay();
+    } else if (device.dataDir() !== store.baseDir) {
+      restart(); // someone else: their data is in another folder
+    } else {
+      startBackup();
+      // The person is in the browser: the window they started from comes back up.
+      if (settingsWin && !settingsWin.isDestroyed()) settingsWin.show();
+    }
+    if (isMac) app.focus({ steal: true });
+    tellAccount();
+    return { ok: true, drive: result.drive };
+  } catch (error) {
+    signing = null;
+    const cancelled = error && error.code === 'cancelled';
+    authError = cancelled ? '' : String((error && error.message) || error).slice(0, 300);
+    diag('auth:error', { code: (error && error.code) || 'error' });
+    tellAccount();
+    return { ok: false, cancelled, message: authError };
+  }
+}
+
+function signOut() {
+  if (!device.account()) return { ok: false, message: 'Nobody is signed in.' };
+  if (engine && engine.sessionSnapshot().state !== 'idle') return { ok: false, message: 'Stop listening first.' };
+  stopBackup();
+  device.signOut();
+  diag('auth:signed-out');
+  restart();
+  return { ok: true };
+}
+
+// The setup: the file Google gives for a "Desktop app" client, chosen on the
+// Mac where Koode was set up. From then on Koode asks for sign-in, here and in
+// every installer made here.
+async function chooseClientFile(givenPath) {
+  if (STANDALONE) return { ok: false, message: 'Google sign-in is set up on the Mac where Koode was set up, and travels in the installer.' };
+  let file = process.env.KOODE_TEST_HOOK && typeof givenPath === 'string' ? givenPath : null;
+  if (!file) {
+    const result = await dialog.showOpenDialog(settingsWin, {
+      title: 'Choose the file from Google',
+      message: 'The .json file of the “Desktop app” client, downloaded from Google Cloud.',
+      properties: ['openFile'],
+      filters: [{ name: 'Google client file', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
+    [file] = result.filePaths;
+  }
+  try {
+    if (fs.statSync(file).size > 200 * 1024) throw new Error('That file is too large to be the one from Google.');
+    const client = readClientFile(fs.readFileSync(file, 'utf8'));
+    device.setClient(client);
+    authError = '';
+    diag('auth:setup', { secret: Boolean(client.secret) });
+    tellAccount();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: String((error && error.message) || error).slice(0, 300) };
+  }
+}
+
+function removeSetup() {
+  if (STANDALONE) return { ok: false, message: 'This is changed on the Mac where Koode was set up.' };
+  if (engine && engine.sessionSnapshot().state !== 'idle') return { ok: false, message: 'Stop listening first.' };
+  if (signing) signing.cancel();
+  stopBackup();
+  device.clearClient();
+  authError = '';
+  diag('auth:setup-removed');
+  if (!booted) {
+    boot();
+    closeSignIn();
+    showOverlay();
+  } else if (device.dataDir() !== store.baseDir) {
+    restart();
+  }
+  tellAccount();
+  return { ok: true };
+}
+
+function stopBackup() {
+  clearTimeout(backupTimer);
+  clearInterval(backupEvery);
+  backupTimer = null;
+  backupEvery = null;
+  backup = null;
+  if (store) store.onRemove = null;
+}
+
+// The backup of whoever is signed in, when they let Koode use its folder in
+// their Drive. It runs a moment after Koode opens, after anything changes,
+// and every quarter of an hour; never while a call is being listened to.
+function startBackup() {
+  stopBackup();
+  const tokens = device.account() ? device.tokens() : null;
+  if (!booted || !tokens || !tokens.drive || device.needsSignIn()) return;
+  const ends = googleEnds();
+  const auth = new GoogleSignIn({ client: device.client(), endpoints: ends.auth });
+  backup = new Backup({
+    store,
+    drive: new Drive({ token: tokenSource({ auth, refreshToken: tokens.refresh }), ...ends.drive }),
+    dir: store.baseDir,
+    device: { id: device.id, name: macName() },
+    usageFile: path.join(store.baseDir, 'usage.json'),
+    isBusy: () => engine.sessionSnapshot().state !== 'idle',
+    log: diag,
+  });
+  store.onRemove = (kind, id) => {
+    if (backup) backup.forget(kind, id);
+  };
+  pokeBackup(3000);
+  backupEvery = setInterval(() => pokeBackup(0), 15 * 60 * 1000);
+}
+
+function pokeBackup(delay = 8000) {
+  if (!backup) return;
+  clearTimeout(backupTimer);
+  backupTimer = setTimeout(() => {
+    runBackup().catch(() => {});
+  }, delay);
+}
+
+async function runBackup() {
+  const mine = backup;
+  if (!mine) return null;
+  clearTimeout(backupTimer);
+  // Not while a call is being listened to, and without a stir on the pages:
+  // the end of the call asks for a backup again.
+  if (engine.sessionSnapshot().state !== 'idle') {
+    return { ok: false, waiting: true, message: 'Koode is listening to a call. The backup runs when it ends.' };
+  }
+  const first = !mine.status().lastAt;
+  const run = mine.sync();
+  tellAccount(); // "backing up…"
+  const report = await run;
+  if (backup !== mine) return report; // signed out meanwhile
+  if (!report.ok && (report.code === 'expired' || report.code === 'signin')) {
+    // Google has ended the sign-in: Koode stays open, the backup waits.
+    device.markStale();
+    stopBackup();
+  }
+  if (report.fetched || report.removedHere) {
+    // Things on this Mac changed: the pages and the shortcuts follow.
+    registerShortcuts();
+    broadcastState();
+    if (overlay && !overlay.isDestroyed()) {
+      overlay.webContents.send('engine', { type: 'session:updated', id: null });
+      if (first && report.fetched) {
+        overlay.webContents.send('engine', { type: 'notice', level: 'info', message: 'Your sessions, modes and settings are back from Google Drive.' });
+      }
+    }
+    tellUsage();
+  }
+  tellAccount();
+  return report;
+}
+
+function registerAccountIpc() {
+  const handle = (channel, fn) => ipcMain.handle(channel, (_event, ...args) => fn(...args));
+  handle('account:get', () => accountState());
+  handle('account:signin', () => signInWithGoogle());
+  handle('account:cancel', () => {
+    if (signing) signing.cancel();
+    return true;
+  });
+  handle('account:signout', () => signOut());
+  handle('account:setup', (givenPath) => chooseClientFile(givenPath));
+  handle('account:removeSetup', () => removeSetup());
+  handle('backup:now', async () => (await runBackup()) || { ok: false, message: 'Sign in with Google first.' });
+  handle('backup:open', () => {
+    const id = backup && backup.status().folderId;
+    if (!id) return false;
+    shell.openExternal(`https://drive.google.com/drive/folders/${encodeURIComponent(id)}`);
+    return true;
+  });
+  handle('app:quit', () => app.quit());
 }
 
 // ---- another Mac -------------------------------------------------------------
@@ -936,7 +1264,7 @@ async function makeCopy(options = {}) {
   diag('copy:start', { keys: choice, modes: modeIds.length });
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koode-copy-'));
   try {
-    const payload = buildPayload(store, { keys, modeIds });
+    const payload = buildPayload(store, { keys, modeIds, google: device.client() });
     const made = await makeInstaller({
       root: ROOT,
       bundle: test ? test.bundle : runningBundle(),
@@ -961,6 +1289,7 @@ async function makeCopy(options = {}) {
       keys: { anthropic: Boolean(payload.keys.anthropic), elevenlabs: Boolean(payload.keys.elevenlabs) },
       modes: payload.modes.length,
       files: payload.modes.reduce((sum, mode) => sum + mode.files.length, 0),
+      signIn: Boolean(payload.google),
     };
     diag('copy:done', { ms: Date.now() - started, bytes: made.bytes, packages: made.packages, checked: made.report.checked, ...summary });
     return { ok: true, path: target, name: path.basename(target), bytes: made.bytes, ...summary };
@@ -980,7 +1309,7 @@ function readPreset() {
   const file = process.env.KOODE_PRESET;
   if (!file) return;
   try {
-    const taken = takePreset(store, fs.readFileSync(file));
+    const taken = takePreset(baseStore, fs.readFileSync(file), { device });
     if (taken) diag('preset:applied', taken);
   } catch (error) {
     diag('preset:error', { message: String((error && error.message) || error).slice(0, 200) });
@@ -989,8 +1318,19 @@ function readPreset() {
 
 // ---- IPC ---------------------------------------------------------------------
 
+// After these, something that is backed up may have changed.
+const CHANGES_DATA = new Set([
+  'settings:set', 'modes:save', 'modes:delete', 'modes:addFiles', 'modes:removeFile', 'history:trash', 'history:summarise', 'shortcuts:set',
+]);
+
 function registerIpc() {
-  const handle = (channel, fn) => ipcMain.handle(channel, (_event, ...args) => fn(...args));
+  const handle = (channel, fn) => ipcMain.handle(channel, async (_event, ...args) => {
+    try {
+      return await fn(...args);
+    } finally {
+      if (CHANGES_DATA.has(channel)) pokeBackup();
+    }
+  });
 
   handle('state:get', () => ({ ...publicState(), engine: engine.getState() }));
   handle('settings:set', (patch) => updateSettings(patch));
@@ -1205,13 +1545,19 @@ function registerIpc() {
     if (lastCopy && fs.existsSync(lastCopy)) shell.showItemInFolder(lastCopy);
     return Boolean(lastCopy);
   });
-  handle('app:quit', () => app.quit());
 }
 
 // ---- lifecycle ---------------------------------------------------------------
 
-app.on('second-instance', () => showOverlay());
+app.on('second-instance', () => {
+  if (booted) showOverlay();
+  else if (device) openSignIn();
+});
 app.on('activate', () => {
+  if (!booted) {
+    if (device && device.gate()) openSignIn();
+    return;
+  }
   // Dock icon clicked: bring the bar back unless a Koode window is already up.
   const settingsOpen = settingsWin && !settingsWin.isDestroyed() && settingsWin.isVisible();
   if (store && !overlayVisible() && !settingsOpen) showOverlay();
@@ -1219,33 +1565,21 @@ app.on('activate', () => {
 app.on('window-all-closed', () => { /* keep running in the menu bar */ });
 app.on('before-quit', () => {
   quitting = true;
+  if (signing) signing.cancel();
+  stopBackup();
   if (engine && engine.session) engine._saveNow();
   if (usage) usage.flush();
 });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 
-app.whenReady().then(() => {
-  const cipher = safeStorage.isEncryptionAvailable()
-    ? { encrypt: (text) => safeStorage.encryptString(text), decrypt: (buffer) => safeStorage.decryptString(buffer) }
-    : {};
-  store = new Store(path.join(app.getPath('userData'), 'data'), cipher);
-  // Before anything is written to the log; startUsage says why.
-  const usedBefore = startUsage();
-  readPreset();
-  diag('app:start', {
-    version: APP_VERSION,
-    standalone: STANDALONE,
-    electron: process.versions.electron,
-    platform: process.platform,
-    arch: process.arch,
-    os: os.release(),
-    packaged: app.isPackaged,
-    keysEncrypted: Boolean(cipher.encrypt),
-    keys: store.hasKeys(),
-    keysLocked: store.keysLocked(),
-    ...permissionStatus(),
-  });
-  if (usedBefore) diag('usage:import', usedBefore);
+// Brings the bar up for whoever uses Koode now: the account that is signed
+// in, or, where sign-in is not set up, simply this Mac. Once per run.
+function boot() {
+  if (booted) return;
+  const dir = device.dataDir();
+  store = dir === baseDir ? baseStore : new Store(dir, cipher, { keysDir: baseDir });
+  openLedger(dir);
+  diag('boot', { signedIn: Boolean(device.account()), firstAccount: dir === baseDir });
 
   engine = new Engine({
     store,
@@ -1275,6 +1609,8 @@ app.whenReady().then(() => {
   engine.on('event', (event) => {
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('engine', event);
     if (event.type === 'session:state') refreshTray();
+    // A call has ended or its notes were written: time for a backup.
+    if (event.type === 'session:ended' || event.type === 'session:updated' || event.type === 'session:state') pokeBackup(10 * 1000);
     if (event.type === 'notice') {
       diag('notice', { level: event.level, message: event.message, action: event.action || null });
       // A warning or an error is not left unseen behind the small icon.
@@ -1300,19 +1636,69 @@ app.whenReady().then(() => {
       .catch(() => callback(null));
   });
 
+  booted = true;
   buildAppMenu();
   registerIpc();
   createOverlay();
   registerShortcuts();
+  startBackup();
+  bootDone();
+}
 
-  if (process.env.KOODE_TEST_HOOK) {
-    // Test driver: gets the internals and exercises the app.
-    require(process.env.KOODE_TEST_HOOK)({
-      app, store, engine, openSettings, showOverlay, hideOverlay, runCommand, makeCopy, usage,
-      getOverlay: () => overlay,
-      getPlacement: () => ({ ...place, barAt: { ...barAt }, passing, watching: Boolean(pointerTimer), mini, miniAt: miniAt && { ...miniAt } }),
-      getSettingsWindow: () => settingsWin,
-      isQuitting: () => quitting,
-    });
+// What the test driver gets: the internals, to exercise the app with.
+function testKit() {
+  return {
+    app, store, engine, usage, device, backup, openSettings, showOverlay, hideOverlay, runCommand, makeCopy, runBackup,
+    getOverlay: () => overlay,
+    getPlacement: () => ({ ...place, barAt: { ...barAt }, passing, watching: Boolean(pointerTimer), mini, miniAt: miniAt && { ...miniAt } }),
+    getSettingsWindow: () => settingsWin,
+    getSignInWindow: () => signInWin,
+    isQuitting: () => quitting,
+    // Stand-ins for the browser and for a restart, and the kit again once
+    // the bar is up (it is not while the sign-in window waits).
+    stand,
+    isBooted: () => booted,
+    whenBooted: () => whenBooted.then(() => testKit()),
+  };
+}
+
+app.whenReady().then(() => {
+  cipher = safeStorage.isEncryptionAvailable()
+    ? { encrypt: (text) => safeStorage.encryptString(text), decrypt: (buffer) => safeStorage.decryptString(buffer) }
+    : {};
+  baseDir = path.join(app.getPath('userData'), 'data');
+  baseStore = new Store(baseDir, cipher);
+  device = new Device(baseDir, cipher);
+  // Before anything is written to the log; takeEarlierUse says why.
+  const usedBefore = takeEarlierUse();
+  readPreset();
+  diag('app:start', {
+    version: APP_VERSION,
+    standalone: STANDALONE,
+    electron: process.versions.electron,
+    platform: process.platform,
+    arch: process.arch,
+    os: os.release(),
+    packaged: app.isPackaged,
+    keysEncrypted: Boolean(cipher.encrypt),
+    keys: baseStore.hasKeys(),
+    keysLocked: baseStore.keysLocked(),
+    signIn: device.gate(),
+    signedIn: Boolean(device.account()),
+    ...permissionStatus(),
+  });
+  if (usedBefore) diag('usage:import', usedBefore);
+
+  registerAccountIpc();
+  if (device.gate() && !device.account()) {
+    // Sign-in is set up and nobody is signed in: the sign-in window, and
+    // nothing else, until someone is.
+    diag('auth:gate');
+    buildAppMenu();
+    openSignIn();
+  } else {
+    boot();
   }
+
+  if (process.env.KOODE_TEST_HOOK) require(process.env.KOODE_TEST_HOOK)(testKit());
 });

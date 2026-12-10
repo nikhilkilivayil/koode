@@ -219,7 +219,7 @@ module.exports = async function smoke(k) {
     });
     k.openSettings('copy');
     await wait(500);
-    check('Settings has the Another Mac page', await settings.webContents.executeJavaScript('document.querySelector("h1")?.textContent === "Another Mac" && [...document.querySelectorAll(".nav")].length === 7'));
+    check('Settings has the Another Mac page', await settings.webContents.executeJavaScript('document.querySelector("h1")?.textContent === "Another Mac" && [...document.querySelectorAll(".nav")].length === 8'));
     await snap(settings, '07-settings-another-mac');
     await settings.webContents.executeJavaScript('window.__steps = []; window.koode.on("copy", (e) => window.__steps.push(e.step)); true');
     const empty = await k.makeCopy({ keys: 'other', otherKeys: { anthropic: '  ' }, test: { run: standIn, bundle: shell, savePath: path.join(copyDir, 'none.dmg') } });

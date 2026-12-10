@@ -63,6 +63,17 @@ const SHORTCUTS = [
   { id: 'scrollDown', label: 'Scroll the answer down', accel: 'CommandOrControl+Shift+Down', scope: 'visible' },
 ];
 
+// Settings that say how Koode behaves. They go along to another Mac in an
+// installer (preset.js). Where its windows sit and which microphone it uses
+// belong to one Mac and stay there.
+const CARRIED_SETTINGS = [
+  'model', 'transcriptionLanguage', 'outputLanguage', 'useScreen', 'captureSystemAudio',
+  'autoSummary', 'repairScript', 'panelOpacity', 'shortcuts', 'usdToInr',
+];
+// What follows a person from Mac to Mac when they sign in (backup.js): the
+// same, and their name, which an installer made for someone else leaves out.
+const ACCOUNT_SETTINGS = [...CARRIED_SETTINGS, 'userName'];
+
 const GENERAL_MODE_ID = 'general';
 
 // Starter modes. They are ordinary, editable modes after the first launch.
@@ -129,6 +140,8 @@ module.exports = {
   OUTPUT_LANGUAGES,
   DEFAULT_SETTINGS,
   SHORTCUTS,
+  CARRIED_SETTINGS,
+  ACCOUNT_SETTINGS,
   STARTER_MODES,
   GENERAL_MODE_ID,
   mergedShortcuts,

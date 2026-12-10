@@ -70,7 +70,7 @@ module.exports = async function standalone(k) {
     check('PDF, Word and PowerPoint files are read inside the copy', added.added.length === 3 && added.errors.length === 0, JSON.stringify(added));
 
     const nav = await settings.webContents.executeJavaScript('[...document.querySelectorAll(".nav")].map((n) => n.textContent)');
-    check('Settings has no “Another Mac” page in a copy', nav.length === 6 && nav.includes('Usage') && !nav.includes('Another Mac'), nav.join(', '));
+    check('Settings has no “Another Mac” page in a copy', nav.length === 7 && nav.includes('Usage') && nav.includes('Account') && !nav.includes('Another Mac'), nav.join(', '));
     await settings.webContents.executeJavaScript('location.hash = "copy"');
     await wait(300);
     check('and asking for that page shows another one', await settings.webContents.executeJavaScript('document.querySelector("h1").textContent !== "Another Mac"'));
