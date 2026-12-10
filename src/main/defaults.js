@@ -4,6 +4,10 @@
 
 const APP_NAME = 'Koode';
 
+// Koode's privacy policy on the web (its source is in site/). Google shows the same
+// address on its sign-in page; the sign-in window and Settings > About open it.
+const PRIVACY_URL = 'https://koode-mac.netlify.app/privacy/';
+
 const MODELS = [
   { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (balanced, recommended)' },
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (fastest)' },
@@ -135,6 +139,7 @@ function mergedShortcuts(overrides = {}) {
 
 module.exports = {
   APP_NAME,
+  PRIVACY_URL,
   MODELS,
   TRANSCRIPTION_LANGUAGES,
   OUTPUT_LANGUAGES,

@@ -915,10 +915,14 @@
       h('div', { class: 'card' },
         item('Questions and screenshots', 'Sent to Anthropic when you ask, together with the mode instructions, the chosen reference text and the recent transcript.'),
         item('Call audio', 'Sent to ElevenLabs for transcription while a session is running. Silence is not sent.'),
-        item('Sessions, modes and files', 'Kept only on this computer, in the folder below.',
+        item('Sessions, modes and files', state.account && state.account.account && state.account.drive
+          ? `Kept on this computer, in the folder below, and backed up to the “${state.account.folderName}” folder in your own Google Drive.`
+          : 'Kept only on this computer, in the folder below.',
           h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('data:open') }, h('span', { html: icon('folder', 14) }), 'Open folder')),
         item('Diagnostics log', 'Technical events only: connections, permissions and errors. Never what was said, asked or answered.',
-          h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('log:show') }, 'Show'))),
+          h('button', { class: 'btn', type: 'button', onclick: () => api.invoke('log:show') }, 'Show')),
+        item('Privacy policy', 'The whole account, on the web: what Koode keeps, what it sends and to whom, and how to take it back.',
+          h('button', { class: 'btn', type: 'button', 'data-about': 'privacy', onclick: () => api.invoke('account:privacy') }, 'Open'))),
       h('p', { class: 'path' }, state.app.dataDir),
       h('h2', {}, 'Permissions on this Mac'),
       h('div', { class: 'card' },

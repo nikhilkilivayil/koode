@@ -47,7 +47,9 @@
         h('li', {}, 'The API keys stay on this Mac. They are never part of the backup.')),
       h('div', { class: 'foot' },
         withoutSignIn,
-        h('button', { class: 'link', type: 'button', id: 'quit', onclick: () => api.invoke('app:quit') }, 'Quit Koode')),
+        h('div', { class: 'row' },
+          h('button', { class: 'link', type: 'button', id: 'privacy', onclick: () => api.invoke('account:privacy') }, 'Privacy policy'),
+          h('button', { class: 'link', type: 'button', id: 'quit', onclick: () => api.invoke('app:quit') }, 'Quit Koode'))),
     ];
     root.replaceChildren(...parts.filter(Boolean));
   }

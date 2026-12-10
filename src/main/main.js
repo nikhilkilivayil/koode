@@ -1178,6 +1178,10 @@ function registerAccountIpc() {
     return true;
   });
   handle('app:quit', () => app.quit());
+  handle('account:privacy', () => {
+    shell.openExternal(defaults.PRIVACY_URL);
+    return true;
+  });
 }
 
 // ---- another Mac -------------------------------------------------------------

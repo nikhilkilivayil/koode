@@ -680,9 +680,13 @@ with sync_playwright() as p:
     assert gate.locator('.problem').inner_text() == long_trouble
     assert gate.evaluate('document.documentElement.scrollHeight <= window.innerHeight'), 'the window does not need scrolling'
     shot(gate, '38-sign-in-trouble')
+    # The privacy policy can be opened from here, before anything is signed.
+    gate.click('#privacy')
+    assert [c[0] for c in gate.evaluate('window.__calls')][-1] == 'account:privacy'
     # The way out is offered where Koode was set up, and takes two presses.
     gate.click('#without')
     assert 'Press again' in gate.locator('#without').inner_text() and 'account:removeSetup' not in [c[0] for c in gate.evaluate('window.__calls')]
+    assert gate.evaluate('document.documentElement.scrollHeight <= window.innerHeight'), 'the fullest state of the window still fits'
     gate.click('#without')
     assert [c[0] for c in gate.evaluate('window.__calls')][-1] == 'account:removeSetup'
     gate.click('#quit')
@@ -710,6 +714,15 @@ with sync_playwright() as p:
     assert 'installed from a copy made on' in sp.locator('.page').inner_text() and '2026' in sp.locator('.page').inner_text()
     sp.locator('.card .btn', has_text='Show').click()
     assert ['log:show'] in sp.evaluate('window.__calls')
+    # About says where the sessions really are, and opens the privacy policy.
+    assert 'Kept only on this computer' in sp.locator('.page').inner_text()
+    sp.locator('[data-about=privacy]').click()
+    assert ['account:privacy'] in sp.evaluate('window.__calls')
+    sp.evaluate("() => { Object.assign(__state.account, { setUp: true, account: { sub: '1', email: 'you@example.com', name: 'You' }, drive: true }); __emit('state', __state); }")
+    sp.wait_for_timeout(80)
+    about = sp.locator('.page').inner_text()
+    assert 'backed up to the “Koode App Data” folder in your own Google Drive' in about and 'Kept only on this computer' not in about, about
+    shot(sp, '39-about-signed-in')
     browser.close()
 
 print('problems:', json.dumps(problems, indent=1) if problems else 'none')

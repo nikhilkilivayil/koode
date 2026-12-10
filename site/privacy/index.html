@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy policy for Koode</title>
+    <meta name="description" content="What Koode keeps on your Mac, what it copies to your own Google Drive, and what it sends to ElevenLabs and Anthropic." />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#15121b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/literata-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/manjari-latin-700.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the text</a>
+
+    <header class="top">
+      <a class="brand" href="/" aria-label="Koode, home">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="9.2" cy="12" r="6.2" fill="#f2a541" />
+          <circle cx="15.2" cy="12" r="5.4" fill="none" stroke="#f3efe8" stroke-width="1.8" />
+        </svg>
+        <span>Koode</span>
+      </a>
+      <nav aria-label="Pages">
+        <a href="/">About Koode</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <div class="doc-head">
+        <h1>Privacy policy</h1>
+        <p class="date">Last updated 10 December 2026. It covers Koode, the Mac app, and these two web pages.</p>
+        <p class="lead">
+          Koode has no server of its own. What it writes down stays on your Mac and, once you sign in with Google, in a
+          folder of your own Google Drive. To do its work it sends the sound of a call to ElevenLabs and text to
+          Anthropic. Nothing is sent to Koode’s maker, and nothing is sold or used for advertising.
+        </p>
+      </div>
+
+      <h2 id="where">Where things go</h2>
+      <div class="ledger">
+        <section class="lane" aria-labelledby="lane-mac">
+          <h3 id="lane-mac">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="6.2" fill="#f2a541" />
+            </svg>
+            <span>Stays on your Mac</span>
+          </h3>
+          <ul>
+            <li>Your sessions: the transcript, your questions, Koode’s answers and the call notes</li>
+            <li>Your modes and the reference files you add to them</li>
+            <li>Your settings, including the name you type in</li>
+            <li>A count of how much was used and what it cost</li>
+            <li>A technical log of events and errors, never of what was said</li>
+            <li>The API keys and your Google sign-in, locked with the Mac’s Keychain</li>
+          </ul>
+        </section>
+
+        <section class="lane" aria-labelledby="lane-drive">
+          <h3 id="lane-drive">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="9.2" cy="12" r="6.2" fill="#f2a541" />
+              <circle cx="15.2" cy="12" r="5.4" fill="none" stroke="#f3efe8" stroke-width="1.8" />
+            </svg>
+            <span>Copied to your own Google Drive</span>
+          </h3>
+          <ul>
+            <li>A folder called “Koode App Data”, made when you sign in</li>
+            <li>In it: your sessions, your modes and their files, your settings and the usage count</li>
+            <li>Never the API keys</li>
+            <li>Only Koode’s own files: it cannot see anything else in your Drive</li>
+          </ul>
+        </section>
+
+        <section class="lane" aria-labelledby="lane-out">
+          <h3 id="lane-out">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="5.4" fill="none" stroke="#f3efe8" stroke-width="1.8" />
+            </svg>
+            <span>Sent out to do the work</span>
+          </h3>
+          <ul>
+            <li><span class="to">To ElevenLabs:</span> the sound of the call, while a session is running</li>
+            <li>
+              <span class="to">To Anthropic:</span> your question, the transcript, the notes and files of your mode,
+              and a picture of your screen if you have that turned on
+            </li>
+            <li><span class="to">To Google:</span> what sign-in and the Drive backup need</li>
+            <li><span class="to">To nobody else.</span></li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="text">
+        <h2 id="google">Signing in with Google</h2>
+        <p>
+          When you sign in, Google gives Koode three things about you: your name, your email address and an ID for
+          your Google account. If you leave the Drive box ticked on Google’s page, Google also lets Koode create files
+          in your Drive and work with the files it created. Google calls that permission drive.file. Koode uses them
+          like this:
+        </p>
+        <ul>
+          <li>Your name and email address are shown in Settings, so you can see which account is signed in.</li>
+          <li>The account ID keeps your sessions apart from another person’s when a Mac is shared.</li>
+          <li>
+            Your email address is handed back to Google when you sign in again, so that Google offers you the same
+            account.
+          </li>
+          <li>
+            The Drive permission is used to make the “Koode App Data” folder, to save your sessions, modes, settings
+            and usage count there, to bring them back on another Mac you sign in on, and to move a file to the bin in
+            your Drive when you delete it in Koode.
+          </li>
+        </ul>
+        <p>
+          All of it is kept on your Mac. The sign-in tokens Google issues, which let Koode reach your Drive, are stored
+          encrypted. You sign in on Google’s own page in your browser, so Koode never sees your password.
+        </p>
+        <p>
+          Koode does not share what it gets from Google with its maker, with advertisers or with ElevenLabs. It does
+          not sell it and does not use it to train AI models.
+        </p>
+        <p>
+          One thing to know: what comes back from your Drive on another Mac is ordinary Koode data again, and is used
+          the way this page describes. A mode’s files go to Anthropic with your questions, and a session’s transcript
+          goes to Anthropic if you ask for notes on it.
+        </p>
+        <p>
+          Koode’s use of information received from Google APIs, and any transfer of it, adheres to the
+          <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
+          including the Limited Use requirements.
+        </p>
+
+        <h2 id="services">What goes to ElevenLabs and Anthropic</h2>
+        <p>
+          Koode cannot turn speech into text or answer questions by itself. Two companies do that work, and Koode sends
+          them only what the work needs.
+        </p>
+        <ul>
+          <li>
+            <strong>ElevenLabs</strong> turns speech into text. While a session is running, Koode streams it the sound
+            from your microphone and, if “Hear the other side” is on, the sound your Mac is playing. Koode does not
+            keep the sound.
+          </li>
+          <li>
+            <strong>Anthropic</strong> writes the answers and the notes. With a question, Koode sends its Claude model
+            the question, your earlier questions and answers in that conversation, the most recent part of the
+            transcript, the instructions and reference files of the mode you are in, the name you typed in Settings
+            and, if “Send a screenshot with questions” is on, a picture of your screen. The picture is not saved. After
+            a call, Koode sends the transcript so that notes can be written. If “Write English in English letters” is
+            on, it also sends transcript lines to be rewritten.
+          </li>
+        </ul>
+        <p>
+          These requests are made with the API keys set in your copy of Koode. If someone else set Koode up for you,
+          the keys, and the ElevenLabs and Anthropic accounts behind them, are theirs. What the two companies keep,
+          for how long, and what an account holder can see is set by their own policies:
+          <a href="https://elevenlabs.io/privacy">ElevenLabs’ privacy policy</a> and
+          <a href="https://privacy.claude.com/en/articles/7996885-how-do-you-use-personal-data-in-model-training">Anthropic’s privacy pages</a>.
+          Anthropic says there that it does not train its models on what is sent through its API unless the account
+          holder opts in.
+        </p>
+
+        <h2 id="never">What Koode never does</h2>
+        <ul>
+          <li>It has no server, no user database and no account system of its own.</li>
+          <li>It has no analytics, no crash reporting and no advertising.</li>
+          <li>It does not record or keep the sound of your calls.</li>
+          <li>It does not send anything to its maker.</li>
+        </ul>
+
+        <h2 id="back">Taking it back</h2>
+        <ul>
+          <li>
+            <strong>Sign out</strong> in Settings, under Account. That removes the Google sign-in from the Mac. Your
+            sessions stay on the Mac and in your Drive.
+          </li>
+          <li>
+            <strong>Withdraw the permission at Google.</strong> Signing out does not do this. Remove Koode under the
+            <a href="https://support.google.com/accounts/answer/13533235">third-party connections of your Google Account</a>.
+          </li>
+          <li>
+            <strong>Delete the backup.</strong> Delete the “Koode App Data” folder in your Drive like any other folder.
+            Sign out of Koode first: while it is signed in, it puts the folder back at its next backup.
+          </li>
+          <li>
+            <strong>Delete a session or a mode</strong> in Koode. It is removed from the Mac and moved to the bin in
+            your Drive, which Google empties after 30 days.
+          </li>
+          <li>
+            <strong>Remove everything from a Mac.</strong> Quit Koode and, in the Library of your home folder, delete
+            the folders Application Support › Koode and Logs › Koode.
+          </li>
+        </ul>
+        <p>Koode’s maker holds nothing about you, so there is nothing to ask him to delete.</p>
+
+        <h2 id="installers">Installers you make</h2>
+        <p>
+          Settings has a page that makes an installer of Koode for another Mac. That file carries your API keys, the
+          Google sign-in setup and whichever modes you choose to include, with their files. It never carries your
+          sessions. It goes only where you send it, so give it only to people you would trust with your keys.
+        </p>
+
+        <h2 id="others">The people you talk to</h2>
+        <p>
+          Koode writes down what it hears, and that includes what the other people on a call say. Tell them, and
+          follow the rules about recording and note-taking that apply where you and they are.
+        </p>
+
+        <h2 id="site">These web pages</h2>
+        <p>
+          The two pages of this site set no cookies and load nothing from other sites. They are hosted by Netlify,
+          whose servers see the internet address of whoever opens them, as any web host’s do.
+        </p>
+
+        <h2 id="changes">Changes and questions</h2>
+        <p>
+          When this policy changes, the date at the top changes with it. If Koode ever starts using what it gets from
+          Google in a new way, this page will say so first, and Koode will ask you before it does.
+        </p>
+        <p>
+          Koode is made by Nikhil Kilivayil. For a question about your data, write to the support address shown on
+          Google’s sign-in page for Koode, or ask the person who gave you your copy.
+        </p>
+      </div>
+    </main>
+
+    <footer class="foot">
+      <p>Koode is made by Nikhil Kilivayil.</p>
+      <p><a href="/">About Koode</a></p>
+    </footer>
+  </body>
+</html>

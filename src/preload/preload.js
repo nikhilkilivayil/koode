@@ -14,7 +14,7 @@ const INVOKE = new Set([
   'shortcuts:set', 'clipboard:write', 'open:external', 'permission:open', 'data:open', 'app:quit',
   'log:show', 'copy:make', 'copy:reveal', 'usage:get', 'usage:plan',
   'account:get', 'account:signin', 'account:cancel', 'account:signout', 'account:setup', 'account:removeSetup',
-  'backup:now', 'backup:open',
+  'backup:now', 'backup:open', 'account:privacy',
 ]);
 const SEND = new Set(['audio', 'audio:system-unavailable', 'overlay:height', 'overlay:hide', 'overlay:blur', 'settings:open', 'diag', 'overlay:pointer', 'overlay:drag', 'overlay:mini']);
 const LISTEN = new Set(['state', 'engine', 'command', 'copy', 'usage', 'account']);

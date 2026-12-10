@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Koode, a call companion for the Mac</title>
+    <meta name="description" content="Koode is a small Mac app that writes down your calls in Malayalam and English and answers your questions from them." />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#15121b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/manjari-malayalam-700.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/literata-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the text</a>
+
+    <header class="top">
+      <a class="brand" href="/" aria-label="Koode, home">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="9.2" cy="12" r="6.2" fill="#f2a541" />
+          <circle cx="15.2" cy="12" r="5.4" fill="none" stroke="#f3efe8" stroke-width="1.8" />
+        </svg>
+        <span>Koode</span>
+      </a>
+      <nav aria-label="Pages">
+        <a href="/privacy/">Privacy policy</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="rounds" aria-hidden="true">
+          <svg viewBox="22 50 198 140">
+            <circle cx="92" cy="120" r="62" fill="#f2a541" />
+            <circle class="ring" cx="152" cy="120" r="54" fill="none" stroke="#f3efe8" stroke-width="18" />
+          </svg>
+        </div>
+        <p class="word" lang="ml">കൂടെ</p>
+        <h1>Koode sits beside you on a call.</h1>
+        <p class="lead">
+          The name is the Malayalam word for “alongside”. Koode is a small Mac app that listens to a call when you ask
+          it to, writes down what is said in Malayalam and English, and answers your questions from it while you are
+          still talking.
+        </p>
+      </section>
+
+      <figure class="call">
+        <div class="sides">
+          <div class="heard">
+            <h3>What it hears</h3>
+            <p class="line">
+              <span class="who">Them</span>
+              <span lang="ml">Invoice നാളെ രാവിലെ അയക്കാം. Payment Friday-ക്ക് മുമ്പ് കിട്ടണം.</span>
+            </p>
+            <p class="line">
+              <span class="who">You</span>
+              <span lang="ml">ശരി. PO number mail-ൽ അയച്ചിട്ടുണ്ട്.</span>
+            </p>
+          </div>
+          <div class="asked">
+            <h3>What you ask</h3>
+            <p class="q">What do they need from me?</p>
+            <p class="a">
+              <svg viewBox="0 0 24 24" role="img" aria-label="Koode answers:">
+                <circle cx="9.2" cy="12" r="6.2" fill="#f2a541" />
+                <circle cx="15.2" cy="12" r="5.4" fill="none" stroke="#f3efe8" stroke-width="1.8" />
+              </svg>
+              <span>Payment before Friday. They will send the invoice tomorrow morning.</span>
+            </p>
+          </div>
+        </div>
+        <figcaption>
+          An invented example. Malayalam is written in Malayalam letters and English in English letters, the way the
+          call was spoken.
+        </figcaption>
+      </figure>
+
+      <div class="text">
+        <h2>What Koode does</h2>
+        <p>
+          <strong>During a call.</strong> Start a session and the transcript appears as people speak. Ask a question,
+          or just press the shortcut for help, and Koode answers from what was said, from the notes and files you have
+          given it for that kind of call, and from your screen if you allow that. Away from calls, the same shortcut
+          asks about whatever is on your screen.
+        </p>
+        <p>
+          <strong>After a call.</strong> Koode writes short notes: what was agreed and who does what next. Every
+          session is kept on your Mac, where you can search it, read it again or delete it.
+        </p>
+        <p>
+          <strong>How it is built.</strong> The words are recognised by ElevenLabs and the answers are written by
+          Anthropic’s Claude. Koode reaches both straight from your Mac, with the API keys set in your copy. It has no
+          server of its own.
+        </p>
+
+        <h2>Why Koode asks you to sign in with Google</h2>
+        <p>
+          Sign-in tells Koode whose sessions are whose, and gives them a second home: a folder in your own Google
+          Drive, so they are still there when you move to another Mac.
+        </p>
+      </div>
+
+      <table class="asks">
+        <thead>
+          <tr>
+            <th scope="col">Koode asks Google for</th>
+            <th scope="col">What Koode does with it</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Your name and email address</th>
+            <td>
+              Shows them in Settings, so you can see which account is signed in, and keeps each person’s sessions
+              apart when a Mac is shared.
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">Permission to use the files Koode itself creates in your Google Drive</th>
+            <td>
+              Makes one folder, “Koode App Data”, and keeps a copy of your sessions, modes, settings and usage count in
+              it. Koode cannot see or change anything else in your Drive.
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="text">
+        <p>
+          You sign in on Google’s own page in your browser, so Koode never sees your password. Your API keys are never
+          part of the backup. The <a href="/privacy/">privacy policy</a> has the rest.
+        </p>
+
+        <h2>Getting Koode</h2>
+        <p>
+          Koode is not in an app store and cannot be downloaded here. A copy comes from the person who set it up, as an
+          installer for Macs with an Apple chip (M1 or later).
+        </p>
+      </div>
+    </main>
+
+    <footer class="foot">
+      <p>Koode is made by Nikhil Kilivayil.</p>
+      <p><a href="/privacy/">Privacy policy</a></p>
+    </footer>
+  </body>
+</html>

@@ -6,3 +6,5 @@ logs/
 # The file Google gives for an OAuth client: chosen in Settings > Account, never kept in the repository
 client_secret*.json
 *.apps.googleusercontent.com.json
+# Netlify CLI state, if the site folder is ever linked from here
+.netlify/

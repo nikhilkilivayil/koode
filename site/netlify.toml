@@ -1,0 +1,4 @@
+# Koode's two public pages (home page and privacy policy). Nothing is built:
+# this folder is published as it is. The headers every page is sent with are in _headers.
+[build]
+  publish = "."

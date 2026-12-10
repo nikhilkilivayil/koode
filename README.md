@@ -80,6 +80,16 @@ Google login ഉള്ള ഏത് app-ഉം Google-ൽ ഒരു തവണ re
 
 ആ file-ലുള്ളത് (client ID, client secret) keys-ന്റെ കൂടെ, Keychain കൊണ്ട് encrypt ചെയ്ത്, ഈ Mac-ൽ സൂക്ഷിക്കും; installer-ലും കൂടെ പോകും. GitHub-ലേക്ക് പോകില്ല. Download ചെയ്ത file പിന്നെ delete ചെയ്യാം.
 
+**Koode-ന്റെ home page-ഉം privacy policy-യും**
+
+Publish app-ന് Google ചോദിക്കുന്ന രണ്ട് pages `site/` folder-ൽ ആണ്: `site/index.html` (home page), `site/privacy/index.html` (privacy policy). അവ Netlify-ൽ, `koode-mac` എന്ന project-ൽ, ഉണ്ട്: <https://koode-mac.netlify.app/>, <https://koode-mac.netlify.app/privacy/>. Koode-ൽ sign-in window-ലും Settings › About-ലും നിന്ന് policy തുറക്കാം.
+
+- **Pages മാറ്റാൻ:** files തിരുത്തി, `site` folder-ന്റെ ഉള്ളടക്കം zip ചെയ്ത് (`cd site && zip -r ../koode-site.zip . -x netlify.toml`), Netlify-ൽ `koode-mac` › Deploys page-ലെ "Drag and drop" ഭാഗത്ത് ഇടുക. Build ഒന്നുമില്ല; pages മറ്റൊരു site-ൽ നിന്നും ഒന്നും load ചെയ്യുന്നില്ല (fonts `site/fonts`-ൽ, `_headers` അത് browser-നെക്കൊണ്ട് പാലിപ്പിക്കുന്നു).
+- **Policy പറയുന്നത് app ചെയ്യുന്നതുതന്നെ ആയിരിക്കണം.** App പുതിയൊരു service-നോട് സംസാരിച്ചാലോ, Google-നോട് കൂടുതൽ അനുവാദം ചോദിച്ചാലോ, policy പേരെടുത്ത് പറയുന്ന ഒരു setting-ന്റെ പേര് മാറിയാലോ `test/site.test.js` fail ആകും. അപ്പോൾ policy-യും അതിന്റെ മുകളിലെ തീയതിയും പുതുക്കി വീണ്ടും Netlify-ൽ ഇടുക.
+- **Address മാറിയാൽ** (സ്വന്തം domain): Google Cloud › Branding-ലെ രണ്ട് links-ഉം authorised domain-ഉം, `src/main/defaults.js`-ലെ `PRIVACY_URL`-ഉം മാറ്റുക.
+- Pages-ൽ `noindex` ഉണ്ട്: link അറിയുന്നവർക്ക് തുറക്കാം, search engines-ൽ വരില്ല.
+- **Google-ന്റെ sign-in page-ൽ "Koode" എന്ന പേര് കാണാൻ** Branding › **Verify branding** കൂടി വേണം (domain നിങ്ങളുടേതാണെന്ന് Google Search Console-ൽ തെളിയിക്കണം). അതുവരെ Google അവിടെ പേരിന് പകരം `koode-mac.netlify.app` എന്ന domain കാണിക്കും; sign in ചെയ്യാൻ തടസ്സമില്ല.
+
 **അറിഞ്ഞിരിക്കേണ്ടത്**
 
 - **Sign in നടക്കുന്നത് browser-ൽ**, Google-ന്റെ സ്വന്തം page-ൽ. Koode password കാണുന്നില്ല.
@@ -190,7 +200,7 @@ Settings › **Usage**-ൽ Koode നിങ്ങളുടെ keys-ൽ എത്�
 ```bash
 npm install
 npm start            # dev mode (system audio capture ഇല്ലാതെ)
-npm test             # unit tests
+npm test             # unit tests (site/-ലെ pages app-നോട് ഒത്തുനോക്കുന്ന test/site.test.js ഉൾപ്പെടെ)
 python3 test/ui/shots.py /tmp/shots   # pages in headless Chromium + screenshots (Playwright വേണം)
 test/smoke/run.sh    # മുഴുവൻ app, stand-in services കൊണ്ട്
 test/smoke/standalone.sh   # മറ്റൊരു Mac-ൽ install ചെയ്ത copy ആയി
@@ -204,4 +214,5 @@ node scripts/package.mjs --force   # പുറംചട്ട നിർബന്
 
 - `src/main/` — main process: `main.js` (windows, tray, shortcuts, IPC), `engine.js` (chat, live session, summary), `llm.js` (Anthropic streaming), `stt.js` (ElevenLabs realtime), `context.js` (prompts, file retrieval), `store.js` (local data), `extract.js` (file text), `capture.js` (screenshot), `usage.js` (ഉപയോഗത്തിന്റെ കണക്ക്), `prices.js` (വിലകൾ), `copy.js` / `preset.js` (മറ്റൊരു Mac-നുള്ള installer), `google.js` (Google sign-in), `device.js` (ഈ Mac-ലെ account), `drive.js` (Drive), `backup.js` (backup-ഉം restore-ഉം).
 - `src/preload/preload.js` — pages-നും main process-നും ഇടയിലെ ഏക പാലം.
+- `site/` — web-ലെ home page-ഉം privacy policy-യും (Netlify-ൽ; app-ന്റെ ഭാഗമല്ല, installer-ൽ പോകില്ല).
 - `src/renderer/` — bar (`overlay.*`), settings (`settings.*`), sign-in window (`signin.*`), audio capture (`audio.js`).

@@ -1,0 +1,637 @@
+/* Koode's two public pages. The look is the app's own: warm ink, one lamp-amber accent.
+   Nothing here comes from another site: the typefaces are in /fonts. */
+
+@font-face {
+  font-family: "Manjari";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/manjari-malayalam-400.woff2") format("woff2");
+  unicode-range: U+0D00-0D7F, U+200C-200D, U+25CC;
+}
+
+@font-face {
+  font-family: "Manjari";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/manjari-malayalam-700.woff2") format("woff2");
+  unicode-range: U+0D00-0D7F, U+200C-200D, U+25CC;
+}
+
+@font-face {
+  font-family: "Manjari";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/manjari-latin-400.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-200B, U+200E-206F, U+20AC, U+2122;
+}
+
+@font-face {
+  font-family: "Manjari";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/manjari-latin-700.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-200B, U+200E-206F, U+20AC, U+2122;
+}
+
+@font-face {
+  font-family: "Literata";
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/literata-latin.woff2") format("woff2-variations"), url("/fonts/literata-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-200B, U+200E-206F, U+20AC, U+2122;
+}
+
+:root {
+  --ink: #15121b;
+  --ink-raised: #201b2a;
+  --line: rgba(243, 239, 232, 0.14);
+  --paper: #f3efe8;
+  --muted: #aca5ba;
+  --lamp: #f2a541;
+
+  --display: "Manjari", "Kohinoor Malayalam", "Noto Sans Malayalam", ui-rounded, system-ui, sans-serif;
+  --reading: "Literata", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+
+  --gutter: clamp(1.25rem, 7vw, 6.5rem);
+  --measure: 40rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--ink);
+  color-scheme: dark;
+  overflow-x: hidden; /* the opening art runs off the right edge */
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--paper);
+  font-family: var(--reading);
+  font-size: 1.125rem;
+  line-height: 1.65;
+  font-optical-sizing: auto;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+p,
+ul,
+table,
+figure {
+  margin: 0;
+}
+
+a {
+  color: var(--paper);
+  text-decoration-line: underline;
+  text-decoration-color: var(--lamp);
+  text-decoration-thickness: 0.09em;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  color: var(--lamp);
+}
+
+:focus-visible {
+  outline: 2px solid var(--lamp);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+.skip {
+  position: absolute;
+  left: var(--gutter);
+  top: -4rem;
+  padding: 0.4rem 0.8rem;
+  background: var(--paper);
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: 6px;
+}
+
+.skip:focus {
+  top: 0.75rem;
+}
+
+/* ---------- the top line ---------- */
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 1.5rem var(--gutter);
+  font-family: var(--display);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.375rem;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.brand svg {
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+}
+
+.brand span {
+  padding-top: 0.18em; /* Manjari sits high in its box */
+}
+
+.top nav a {
+  font-size: 1.0625rem;
+}
+
+/* ---------- shared text ---------- */
+
+main {
+  padding: 0 var(--gutter) 5rem;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 700;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2rem, 1.2rem + 3.2vw, 3.1rem);
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  font-size: clamp(1.55rem, 1.3rem + 1vw, 1.9rem);
+  margin-top: 4.5rem;
+  margin-bottom: 1rem;
+}
+
+h3 {
+  font-size: 1.25rem;
+}
+
+.text {
+  max-width: var(--measure);
+}
+
+.text p + p,
+.text p + ul,
+.text ul + p,
+.text table + p {
+  margin-top: 1.1rem;
+}
+
+.text ul {
+  padding-left: 1.2rem;
+}
+
+.text li + li {
+  margin-top: 0.45rem;
+}
+
+.text li::marker {
+  color: var(--lamp);
+}
+
+strong {
+  font-weight: 650;
+}
+
+.lead {
+  max-width: 36rem;
+  margin-top: 1.25rem;
+  font-size: 1.3125rem;
+  line-height: 1.55;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* ---------- the home page's opening ---------- */
+
+.hero {
+  position: relative;
+  padding-top: clamp(1.5rem, 5vw, 4rem);
+}
+
+.word {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: clamp(6.5rem, 2rem + 21vw, 17rem);
+  line-height: 1.02;
+  letter-spacing: -0.01em;
+  margin-left: -0.04em;
+  padding-top: 0.12em; /* room for the letters' tops */
+}
+
+.rounds {
+  position: absolute;
+  top: clamp(0.5rem, 3vw, 3rem);
+  right: calc(var(--gutter) * -1 - 4vw);
+  width: clamp(13rem, 44vw, 36rem);
+  pointer-events: none;
+}
+
+.rounds svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.rounds .ring {
+  animation: alongside 1200ms cubic-bezier(0.2, 0.7, 0.2, 1) 250ms both;
+}
+
+@keyframes alongside {
+  from {
+    transform: translateX(64px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.hero h1 {
+  position: relative;
+  max-width: 14em;
+  margin-top: 0.4rem;
+}
+
+.hero .lead {
+  position: relative;
+}
+
+/* ---------- an example call ---------- */
+
+.call {
+  max-width: 58rem;
+  margin-top: 3.5rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--ink-raised);
+}
+
+.call .sides {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+}
+
+.call .heard,
+.call .asked {
+  padding: 1.6rem 1.75rem 1.7rem;
+}
+
+.call .asked {
+  border-left: 1px solid var(--line);
+}
+
+.call h3 {
+  margin-bottom: 0.9rem;
+  font-size: 1.0625rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.line {
+  display: grid;
+  grid-template-columns: 3.6rem 1fr;
+  gap: 0.4rem;
+  font-family: var(--display);
+  font-size: 1.1875rem;
+  line-height: 1.6;
+}
+
+.line + .line {
+  margin-top: 0.7rem;
+}
+
+.line .who {
+  color: var(--muted);
+}
+
+.asked .q {
+  font-family: var(--display);
+  font-size: 1.1875rem;
+  line-height: 1.5;
+}
+
+.asked .a {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+  font-family: var(--display);
+  font-size: 1.1875rem;
+  line-height: 1.5;
+}
+
+.asked .a svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: 0.1rem;
+}
+
+.call figcaption {
+  padding: 0.85rem 1.75rem 0.95rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+/* ---------- tables that say who gets what ---------- */
+
+.asks {
+  width: 100%;
+  max-width: 52rem;
+  border-collapse: collapse;
+  margin-top: 1.5rem;
+}
+
+.asks th,
+.asks td {
+  padding: 0.95rem 1.5rem 1rem 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.asks thead th {
+  border-top: 0;
+  padding-top: 0;
+  font-family: var(--display);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.asks tbody th {
+  width: 38%;
+  font-weight: 650;
+}
+
+.asks tbody tr:last-child th,
+.asks tbody tr:last-child td {
+  border-bottom: 1px solid var(--line);
+}
+
+.asks + .text {
+  margin-top: 1.5rem;
+}
+
+/* ---------- the privacy page ---------- */
+
+.doc-head {
+  padding-top: clamp(1.5rem, 5vw, 3.5rem);
+}
+
+.doc-head .date {
+  margin-top: 0.75rem;
+  color: var(--muted);
+}
+
+.ledger {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  max-width: 66rem;
+  margin-top: 1.25rem;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.lane {
+  padding: 1.5rem 1.75rem 1.7rem 0;
+}
+
+.lane + .lane {
+  padding-left: 1.75rem;
+  border-left: 1px solid var(--line);
+}
+
+.lane h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.9rem;
+}
+
+.lane h3 svg {
+  width: 1.6rem;
+  height: 1.6rem;
+  flex: none;
+}
+
+.lane h3 span {
+  padding-top: 0.16em;
+}
+
+.lane ul {
+  padding: 0;
+  list-style: none;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+
+.lane li + li {
+  margin-top: 0.6rem;
+}
+
+.lane .to {
+  font-weight: 650;
+}
+
+/* ---------- the last line ---------- */
+
+.foot {
+  margin-top: 5rem;
+  padding: 1.5rem var(--gutter) 3rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.foot p + p {
+  margin-top: 0.35rem;
+}
+
+.foot a {
+  color: var(--muted);
+}
+
+.foot a:hover {
+  color: var(--lamp);
+}
+
+/* ---------- narrower screens ---------- */
+
+@media (max-width: 56rem) {
+  .ledger {
+    grid-template-columns: 1fr;
+  }
+
+  .lane,
+  .lane + .lane {
+    padding: 1.4rem 0 1.5rem;
+    border-left: 0;
+  }
+
+  .lane + .lane {
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 46rem) {
+  body {
+    font-size: 1.0625rem;
+  }
+
+  .lead {
+    font-size: 1.1875rem;
+  }
+
+  .rounds {
+    top: 0;
+    right: -4.5rem;
+    width: 13rem;
+    opacity: 0.9;
+  }
+
+  .word {
+    padding-top: 6.5rem;
+  }
+
+  .call .sides {
+    grid-template-columns: 1fr;
+  }
+
+  .call .heard,
+  .call .asked,
+  .call figcaption {
+    padding-left: 1.2rem;
+    padding-right: 1.2rem;
+  }
+
+  .call .asked {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .asks,
+  .asks tbody,
+  .asks tr,
+  .asks th,
+  .asks td {
+    display: block;
+    width: auto;
+  }
+
+  .asks thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .asks tbody th {
+    width: auto;
+    padding: 1rem 0 0.2rem;
+  }
+
+  .asks tbody td {
+    padding: 0 0 1rem;
+    border-top: 0;
+  }
+
+  .asks tbody tr:last-child th {
+    border-bottom: 0;
+  }
+
+  h2 {
+    margin-top: 3.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rounds .ring {
+    animation: none;
+  }
+}
+
+/* ---------- on paper ---------- */
+
+@media print {
+  html,
+  body {
+    background: #fff;
+    color: #111;
+    font-size: 11pt;
+  }
+
+  a {
+    color: #111;
+    text-decoration-color: #999;
+  }
+
+  .top nav,
+  .rounds,
+  .skip {
+    display: none;
+  }
+
+  .muted,
+  .doc-head .date,
+  .foot,
+  .foot a,
+  .call h3,
+  .call figcaption,
+  .line .who,
+  .asks thead th {
+    color: #555;
+  }
+
+  .call {
+    background: none;
+  }
+
+  .ledger,
+  .lane + .lane,
+  .call,
+  .call .asked,
+  .call figcaption,
+  .asks th,
+  .asks td,
+  .foot {
+    border-color: #bbb;
+  }
+
+  h2 {
+    break-after: avoid;
+  }
+}
