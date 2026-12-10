@@ -55,7 +55,7 @@ test('the policy names what Koode asks of Google, and the rule it keeps to', () 
   assert.deepEqual(SCOPES, ['openid', 'email', 'profile', DRIVE_SCOPE], 'a new permission needs a new line in the policy first');
   assert.ok(DRIVE_SCOPE.endsWith('/auth/drive.file'));
   assert.match(policy, /Google calls that permission drive\.file/);
-  assert.match(policy, /your name, your email address and an ID for\s+your Google account/);
+  assert.match(policy, /keeps three things from what Google sends about you: your name, your email address\s+and an ID for your Google account/);
   // What the app keeps of the Google profile is those three things and no more.
   assert.match(read('src/main/device.js'), /this\.data\.account = \{ sub: String\(profile\.sub\), email: String\(profile\.email \|\| ''\), name: String\(profile\.name \|\| ''\) \};/);
   assert.match(policy, /Google API Services User Data Policy/);
